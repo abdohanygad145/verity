@@ -1418,3 +1418,19 @@ html[data-theme="dark"] .vw--exam { --exam-good:#72d5a1; --exam-bad:#ff9b9b; }
 .exam-source summary { cursor:pointer; }
 .vw--exam [hidden] { display:none!important; }
 @media(max-width:480px){.exam-option{padding:9px;gap:8px;}.exam-stem{font-size:.95rem;}.exam-question{padding:14px 0;}}
+
+/* Security and study dashboard */
+[hidden]{display:none!important}
+.vault-actions{display:flex;gap:8px;flex-wrap:wrap;margin-block:10px}
+#vaultStatus,#cloudStatus{color:var(--ink-2);font-size:.82rem;overflow-wrap:anywhere}
+.dash-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-block:24px}
+.dash-card{background:var(--panel);border:1px solid var(--line-strong);padding:16px;border-radius:14px;margin-block:10px;min-width:0;overflow-wrap:anywhere}
+.dash-card h3{margin:0 0 8px;font-size:1rem}.dash-label{font-size:.83rem;color:var(--ink-2)}
+.dash-value{display:block;font-size:1.7rem;line-height:1.5;font-variant-numeric:tabular-nums;color:var(--ink)}
+.dash-topics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
+.dash-progress{width:100%;height:9px;accent-color:var(--accent)}
+.dash-card summary{cursor:pointer;font-weight:500}
+.feedback-panel{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.feedback-panel select{max-width:100%;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);padding:6px;font-size:.8rem}
+.feedback-panel button{font-size:.8rem}
+@media(max-width:480px){.dash-metrics{grid-template-columns:1fr;gap:5px}.dash-card{padding:12px}.vault-actions button{flex:1 1 auto}}
