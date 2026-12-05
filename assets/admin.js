@@ -13,6 +13,7 @@
   status.textContent="Updated "+new Date(snapshot.asOf*1000).toLocaleString();showValue();
  }
  const caps=await Server.probe();if(!caps?.authenticated){status.textContent="Sign in as owner.";return;}
+ $("healthRefresh").onclick=async()=>{const root=$("healthMetrics");root.textContent="Loading…";const r=await Server.cloud("/api/admin/health","GET");if(!r.ok){root.textContent="Unavailable";return;}root.replaceChildren();for(const m of r.data.models||[]){add(root,m.provider+" / "+m.model, m.successes+"/"+m.attempts+" successful · "+Math.round(m.total_ms/Math.max(1,m.attempts))+" ms mean · "+(m.blocked_until>Date.now()/1000?"Cooling down":"Available"));}if(!root.children.length)root.textContent="No live attempts yet.";};
  $("refreshAdmin").onclick=load;$("settingKey").onchange=showValue;
  $("adminSettings").onsubmit=async e=>{e.preventDefault();const key=$("settingKey").value,value=$("settingValue").value.trim();if(!confirm("Apply "+key+" = "+value+"?"))return;const r=await Server.cloud("/api/admin/settings","POST",{key,value});if(r.ok)await load();else status.textContent="Setting not changed: "+r.code;};
  $("blockForm").onsubmit=async e=>{e.preventDefault();const userId=$("blockId").value.trim(),block=$("blockFlag").checked;if(!confirm((block?"Block ":"Unblock ")+userId+"?"))return;const r=await Server.cloud("/api/admin/block","POST",{userId,block});if(r.ok)await load();else status.textContent="Access change rejected.";};
