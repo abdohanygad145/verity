@@ -438,9 +438,9 @@
   function cloudAvailable(){return !!(window.Server&&window.Server.advanced&&window.Server.advanced());}
   function hasPersonal(keys){return Object.keys(keys||{}).some(function(k){return k!=="search"&&String(keys[k]||"").trim();});}
   function routeModel(o) {
-    if(hasPersonal(o.keys)||!cloudAvailable())return window.Router.run(o);
+    if(!cloudAvailable())return window.Router.run(o);
     return window.Server.model(o).then(function(r){
-      if(!r.ok){var err=Error(r.code||"unavailable");err.code=r.code;err.aborted=r.code==="aborted";throw err;}
+      if(!r.ok){var err=Error(r.code||"unavailable");err.code=r.code;err.aborted=r.code==="aborted";if(r.retryAt)err.detail="Try again after "+new Date(r.retryAt*1000).toLocaleString();throw err;}
       if(o.onDelta)o.onDelta(r.text);
       return {provider:r.provider||"server",model:r.model||"",tier:o.tier||"balanced",attempts:[{provider:r.provider||"server",code:"ok",model:r.model||""}]};
     });
