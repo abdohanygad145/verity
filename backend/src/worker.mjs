@@ -168,6 +168,7 @@ function modelPayload(b,guest){
 }
 // Explicit free-plan opt-in per provider. No paid fallback, no automatic key creation.
 function providers(env,tier,vision){
+ if(env.FREE_PLAN_CONFIRMED!=="true")return [];
  const allowed=new Set(String(env.FREE_PROVIDERS||"").split(",").map(x=>x.trim()));
  const list=[];
  const gemini=tier==="deep"?(env.GEMINI_MODEL_DEEP||env.GEMINI_MODEL):env.GEMINI_MODEL;
@@ -177,6 +178,11 @@ function providers(env,tier,vision){
    list.push({id:"groq",model:"openai/gpt-oss-120b",key:env.GROQ_API_KEY,day:bounded(env.GROQ_DAILY_CALLS,100,1,1000),rpm:bounded(env.GROQ_RPM,8,1,30)});
  if(!vision&&allowed.has("openrouter")&&env.OPENROUTER_API_KEY&&/^[\w.-]+\/[\w.-]+:free$/.test(env.OPENROUTER_MODEL||""))
    list.push({id:"openrouter",model:env.OPENROUTER_MODEL,key:env.OPENROUTER_API_KEY,day:bounded(env.OPENROUTER_DAILY_CALLS,30,1,50),rpm:bounded(env.OPENROUTER_RPM,4,1,20)});
+ if(!vision&&allowed.has("cloudflare")&&env.CF_AI_API_TOKEN&&/^[a-f0-9]{32}$/i.test(env.CF_AI_ACCOUNT_ID||"")){
+   const model=tier==="deep"?(env.CF_AI_MODEL_DEEP||env.CF_AI_MODEL):env.CF_AI_MODEL;
+   if(["@cf/google/gemma-4-26b-a4b-it","@cf/zai-org/glm-4.7-flash","@cf/nvidia/nemotron-3-120b-a12b","@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast"].includes(model))
+     list.push({id:"cloudflare",model,key:env.CF_AI_API_TOKEN,account:env.CF_AI_ACCOUNT_ID,day:bounded(env.CF_AI_DAILY_CALLS,40,1,200),rpm:bounded(env.CF_AI_RPM,4,1,20)});
+ }
  if(tier==="deep"&&!vision)list.sort((a,b)=>(a.id==="groq"?0:a.id==="gemini"?1:2)-(b.id==="groq"?0:b.id==="gemini"?1:2));
  return list;
 }
@@ -184,9 +190,10 @@ async function callProvider(p,payload){
  let endpoint,body,headers={"Content-Type":"application/json"};
  if(p.id==="gemini"){endpoint="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(p.model)+":generateContent";headers["x-goog-api-key"]=p.key;body=payload;}
  else{
-  endpoint=p.id==="groq"?"https://api.groq.com/openai/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
+  endpoint=p.id==="groq"?"https://api.groq.com/openai/v1/chat/completions":p.id==="cloudflare"?"https://api.cloudflare.com/client/v4/accounts/"+p.account+"/ai/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
   headers.Authorization="Bearer "+p.key;
   body={model:p.model,messages:[{role:"system",content:payload.systemInstruction.parts[0].text},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(x=>x.text||"").join("\n")}))],temperature:payload.generationConfig.temperature,max_completion_tokens:Math.min(8192,payload.generationConfig.maxOutputTokens)};
+  if(p.id==="cloudflare"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;body.options={rejectIfBusy:true};}
   if(p.id==="openrouter"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;body.provider={allow_fallbacks:false,max_price:{prompt:0,completion:0,request:0,image:0}};}
  }
  const res=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify(body),signal:AbortSignal.timeout(35000),redirect:"error"});
@@ -222,27 +229,32 @@ async function model(req,env,u){
  if(b.avoidProvider)list.sort((a,c)=>Number(a.id===b.avoidProvider)-Number(c.id===b.avoidProvider));
  const t=now(),token=random();
  if(!await acquire(env.DB,u.id,t,token))fail(429,"request_in_progress",{retryAt:t+5});
+ let slot=null;
  try{
+  const max=bounded(env.GLOBAL_CONCURRENT_MODELS,6,1,20);
+  for(let i=0;i<max;i++){const name="global-slot:"+i;if(await acquire(env.DB,name,t,token)){slot=name;break;}}
+  if(!slot)fail(429,"service_busy",{retryAt:t+10});
   const stage=await takeStage(env.DB,u.id,await hash(b.operation),t);
   if(!stage)fail(429,"operation_expired",{retryAt:t+1});
-  let attempted=false,retryAt=t+60,globalFull=false;
+  let attempted=false,retryAt=Infinity,globalFull=false;
   for(const provider of list.slice(0,3)){
    try{await reserve(env,"provider-minute",provider.id,provider.rpm,60);await reserve(env,"provider-day",provider.id,provider.day);}
-   catch(e){if(e.status===429){retryAt=Math.max(retryAt,e.details?.retryAt||t+60);continue;}throw e;}
+   catch(e){if(e.status===429){retryAt=Math.min(retryAt,e.details?.retryAt||t+60);continue;}throw e;}
    try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,1000));}
    catch(e){if(e.status===429){globalFull=true;retryAt=e.details?.retryAt||((Math.floor(t/86400)+1)*86400);break;}throw e;}
    attempted=true;
-   let result;try{result=await callProvider(provider,payload);}catch(_){continue;}
+   let result;try{result=await callProvider(provider,payload);}catch(_){retryAt=Math.min(retryAt,t+60);continue;}
    if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[]});
    // Do not bypass a refusal or content policy by switching providers.
    if(![429,500,502,503,504,401,403,404].includes(result.status))fail(422,"incomplete_answer");
+   retryAt=Math.min(retryAt,t+60);
   }
-  fail(429,globalFull?"service_daily_limit":attempted?"providers_busy":"service_busy",{retryAt});
- }finally{await release(env.DB,u.id,token).catch(()=>{});}
+  fail(429,globalFull?"service_daily_limit":attempted?"providers_busy":"service_busy",{retryAt:Number.isFinite(retryAt)?Math.max(now()+1,retryAt):now()+60});
+ }finally{if(slot)await release(env.DB,slot,token).catch(()=>{});await release(env.DB,u.id,token).catch(()=>{});}
 }
 const medicalSites="(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
 async function search(req,env,u){
- sameOrigin(req,env);requireUser(u);if(env.FREE_SEARCH_CONFIRMED!=="true"||!env.SERPER_API_KEY)fail(503,"search_unavailable");
+ sameOrigin(req,env);requireUser(u);if(env.FREE_PLAN_CONFIRMED!=="true"||env.FREE_SEARCH_CONFIRMED!=="true"||!env.SERPER_API_KEY)fail(503,"search_unavailable");
  const b=await body(req,4096);if(typeof b.operation!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.operation)||!await env.DB.prepare("SELECT 1 AS ok FROM study_operations WHERE user_id=? AND token_hash=? AND expires>?").bind(u.id,await hash(b.operation),now()).first())fail(403,"operation_required");if(typeof b.q!=="string"||b.q.length<3||b.q.length>200||/@|https?:\/\/|\b\d{7,}\b/i.test(b.q))fail(400,"bad_query");
  await reserve(env,"search-user",u.id,30);await reserve(env,"search-global","all",200);
  const r=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"Content-Type":"application/json","X-API-KEY":env.SERPER_API_KEY},body:JSON.stringify({q:b.q+(b.medical?" "+medicalSites:""),num:8}),signal:AbortSignal.timeout(12000),redirect:"error"});
@@ -273,7 +285,7 @@ async function route(req,env){
  const u=await session(req,env);
  const accountScope=u?await hash("verity-local:"+u.id):null;
  if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
  if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await allUsage(env.DB,u.id,now(),env));}
  if(p==="/api/study/start"&&m==="POST")return startStudy(req,env,u);
  if(p==="/api/study/finish"&&m==="POST")return finishStudy(req,env,u);
