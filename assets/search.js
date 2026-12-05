@@ -145,11 +145,75 @@
     return !!(keys && String(keys.search || "").trim());
   };
 
+  /* ---------- PubMed (للأسئلة الطبية) ---------- */
+  var MED = /(troponin|myocard|infarct|cardiac|heart|renal|kidney|hepat|liver|dos(e|age)|therapy|treat|diagnos|syndrome|disease|cancer|tumou?r|infect|antibiotic|insulin|diabet|thyroid|an(a)?emia|stroke|sepsis|clinical|patient|pathophys|physiolog|anatom|enzym|receptor|hormon|neuron|muscle|bone|lung|blood|surg|drug|mechanism|guideline|ecg|ekg|arter|ven|pressure|volume|preload|afterload|قلب|كلى|كبد|جرع|علاج|تشخيص|مرض|سرطان|عدوى|مضاد حيوي|أنسولين|انسولين|سكر|غدة|أنيميا|انيميا|جلطة|تسمم|فسيولوج|تشريح|هرمون|عصب|عضل|عضم|رئة|دم|جراح|دواء|ضغط|حجم|بطين)/i;
+
+  function isMedical(question) { return MED.test(String(question || "")); }
+
+  function pubmed(term) {
+    var es = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&retmode=json&retmax=3&sort=relevance&term=" +
+      encodeURIComponent(term);
+    return timedFetch(es).then(function (r) {
+      var ids = (r.json && r.json.esearchresult && r.json.esearchresult.idlist) || [];
+      if (!ids.length) return [];
+      var sm = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&retmode=json&id=" + ids.join(",");
+      return timedFetch(sm).then(function (r2) {
+        var res = (r2.json && r2.json.result) || {};
+        return ids.map(function (id) {
+          var it = res[id];
+          if (!it) return null;
+          var authors = (it.authors || []).slice(0, 2).map(function (a) { return a.name; }).join(", ");
+          var meta = [it.source, it.pubdate, authors].filter(Boolean).join(" · ");
+          return {
+            title: clean(it.title || ""),
+            url: "https://pubmed.ncbi.nlm.nih.gov/" + id + "/",
+            site: "PubMed",
+            snippet: clean(meta + ". " + (it.title || "")).slice(0, 240)
+          };
+        }).filter(Boolean);
+      });
+    });
+  }
+
+  /* ---------- ملخص ويكيبيديا الحقيقي ---------- */
+  function wikiSummary(hit) {
+    var m = /^https:\/\/([a-z]+)\.wikipedia\.org\/wiki\/(.+)$/.exec(hit.url || "");
+    if (!m) return Promise.resolve(hit);
+    var host = m[1] + ".wikipedia.org";
+    var title = decodeURIComponent(m[2]);
+    var url = "https://" + host + "/api/rest_v1/page/summary/" + encodeURIComponent(title.replace(/ /g, "_"));
+    return timedFetch(url).then(function (r) {
+      var j = r.json || {};
+      if (j.extract) hit.snippet = clean(j.extract).slice(0, 320);
+      if (j.description && !hit.title) hit.title = clean(j.description);
+      return hit;
+    }).catch(function () { return hit; });
+  }
+
+  /* ---------- فلترة الصلة: أي نتيجة لازم تشترك في كلمة مع السؤال ---------- */
+  function termsOf(question) {
+    var q = clean(String(question || ""));
+    var words = q.split(/\s+/).filter(function (w) {
+      return w.length >= 4 && !STOP.test(w);
+    });
+    return words.map(function (w) { return w.toLowerCase(); }).slice(0, 14);
+  }
+
+  function isRelevant(r, terms) {
+    if (!terms.length) return true;
+    var hay = ((r.title || "") + " " + (r.snippet || "") + " " + (r.site || "")).toLowerCase();
+    for (var i = 0; i < terms.length; i++) if (hay.indexOf(terms[i]) !== -1) return true;
+    return false;
+  }
+
   W.run = function (o) {
     o = o || {};
     var queries = (o.queries || []).filter(Boolean);
     if (!queries.length) return Promise.resolve({ queries: [], results: [], usedKey: false, attempted: false });
     var key = String((o.keys && o.keys.search) || "").trim();
+    var question = String(o.question || queries[0] || "");
+    var terms = termsOf(question);
+    var medical = isMedical(question);
 
     var tasks = [];
     queries.forEach(function (term) {
@@ -157,6 +221,7 @@
       tasks.push(ddg(term));
       if (key) tasks.push(serper(term, key));
     });
+    if (medical) tasks.push(pubmed(queries[0]));
 
     return Promise.all(tasks.map(function (p) { return p.catch(function () { return []; }); }))
       .then(function (lists) {
@@ -168,10 +233,20 @@
             out.push(r);
           });
         });
-        return { queries: queries, results: out.slice(0, MAX_RESULTS), usedKey: !!key, attempted: true };
+        // أي نتيجة مش بتشترك في كلمة مع السؤال بتتشال
+        out = out.filter(function (r) { return isRelevant(r, terms); });
+        // نوسّع ملخص أول نتيجة ويكيبيديا بملخص المقال الحقيقي
+        var firstWiki = out.filter(function (r) { return /wikipedia\.org/.test(r.url); })[0];
+        var enrich = firstWiki ? wikiSummary(firstWiki) : Promise.resolve(null);
+        return enrich.then(function () {
+          // أقل من نتيجتين معناه إن مفيش بحث يستحق إنه يتعرض
+          if (out.length < 2) out = [];
+          return { queries: queries, results: out.slice(0, MAX_RESULTS), usedKey: !!key, attempted: true, medical: medical };
+        });
       });
   };
 
+  W.isMedical = isMedical;
   W.siteOf = siteOf;
   window.WebSearch = W;
 })(window);
