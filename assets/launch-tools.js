@@ -35,6 +35,6 @@ function image(){
 }
 const supportBtn=$("supportBtn"),imageBtn=$("createImageBtn");
 if(supportBtn)supportBtn.addEventListener("click",support);if(imageBtn)imageBtn.addEventListener("click",image);
-function update(){const caps=window.Server?.capabilities?.();if(supportBtn){supportBtn.hidden=!caps?.support;supportBtn.textContent=tr("إرسال شكوى للدعم الفني","Contact technical support");}if(imageBtn){imageBtn.hidden=!caps?.images;imageBtn.textContent=tr("إنشاء صورة","Create image");}}
+function update(){const caps=window.Server?.capabilities?.();const local=$("localAiLink");if(local){local.hidden=!caps?.localAI;local.textContent=tr("المساعد المحلي (بدون حصة API)","Local AI (no API quota)");}if(supportBtn){supportBtn.hidden=!caps?.support;supportBtn.textContent=tr("إرسال شكوى للدعم الفني","Contact technical support");}if(imageBtn){imageBtn.hidden=!caps?.images;imageBtn.textContent=tr("إنشاء صورة","Create image");}}
 update();window.addEventListener("verity-usage",update);window.addEventListener("verity-capabilities",update);new MutationObserver(update).observe(document.documentElement,{attributes:true,attributeFilter:["dir"]});
 })();
