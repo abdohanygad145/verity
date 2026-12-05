@@ -12,8 +12,9 @@
 
   var MAX_TEXT_CHARS = 200000;
   var MAX_IMAGE_SIDE = 1400;
-  var MAX_PDF_SCAN_PAGES = 40;
-  var MAX_PDF_IMAGE_PAGES = 3;
+  var MAX_PDF_SCAN_PAGES = 120;
+  var HARD_PDF_LIMIT = 300;
+  var MAX_PDF_IMAGE_PAGES = 5;
 
   function uid() { return Math.random().toString(36).slice(2, 10); }
 
@@ -213,10 +214,10 @@
     lib.GlobalWorkerOptions.workerSrc = "assets/vendor/pdf.worker.min.js";
 
     var doc = null;
-    return lib.getDocument({ data: new Uint8Array(buffer) }).promise
+    return lib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false, enableXfa: false }).promise
       .then(function (d) {
         doc = d;
-        var limit = (opts && opts.maxPages) || MAX_PDF_SCAN_PAGES;
+        var limit = Math.min(HARD_PDF_LIMIT, Math.max(1, Number((opts && opts.maxPages) || MAX_PDF_SCAN_PAGES) || MAX_PDF_SCAN_PAGES));
         var pages = Math.min(d.numPages, limit);
         var texts = [];
         var chain = Promise.resolve();
@@ -240,20 +241,20 @@
             truncated: d.numPages > pages,
             lowTextPages: lowText
           };
-          var enough = text.length > Math.max(120, 60 * pages);
+          var enough = lowText === 0 && text.length > Math.max(120, 60 * pages);
           if (enough) {
             return { text: text, pages: d.numPages, pagesRead: pages, truncated: info.truncated, lowTextPages: lowText, images: [] };
           }
           // صفحات مش فيها نص (سكان) → نبعتها صور للموديل اللي بيقرا صور
           var imgs = [];
           var imgChain = Promise.resolve();
-          var n = Math.min(d.numPages, MAX_PDF_IMAGE_PAGES);
-          for (var i = 1; i <= n; i++) {
+          var imagePages = texts.map(function(t,i){return t.replace(/\s/g, "").length < 20 ? i+1 : 0;}).filter(Boolean).slice(0, MAX_PDF_IMAGE_PAGES);
+          for (var i = 0; i < imagePages.length; i++) {
             (function (pageNo) {
               imgChain = imgChain.then(function () {
                 return doc.getPage(pageNo).then(function (page) {
                   var vp = page.getViewport({ scale: 1 });
-                  var scale = Math.min(2, 1500 / vp.width);
+                  var scale = Math.min(2, 1500 / Math.max(vp.width,vp.height));
                   var v = page.getViewport({ scale: scale });
                   var canvas = document.createElement("canvas");
                   canvas.width = Math.round(v.width);
@@ -264,16 +265,15 @@
                     });
                 });
               });
-            })(i);
+            })(imagePages[i]);
           }
           return imgChain.then(function () {
             return { text: text, pages: d.numPages, pagesRead: pages, truncated: info.truncated, lowTextPages: lowText, images: imgs };
           });
         });
       })
-      .then(function (r) {
-        if (doc && doc.destroy) { try { doc.destroy(); } catch (e) {} }
-        return r;
+      .finally(function () {
+        if (doc && doc.destroy) { try { Promise.resolve(doc.destroy()).catch(function(){}); } catch (e) {} }
       });
   }
 
@@ -288,7 +288,7 @@
       mime: file.type || ""
     };
 
-    if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/.test(lower)) {
+    if (/^image\/(?:png|jpeg|webp|gif|bmp)$/.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/.test(lower)) {
       return readAsDataURL(file)
         .then(function (url) { return downscale(url, MAX_IMAGE_SIDE, 0.85); })
         .then(function (url) {
@@ -313,7 +313,7 @@
           }
           base.pages = r.pages;
           base.pagesRead = r.pagesRead;
-          base.truncated = !!r.truncated;
+          base.truncated = !!r.truncated || (r.text || "").length > MAX_TEXT_CHARS;
           base.lowTextPages = r.lowTextPages || 0;
           return base;
         });
