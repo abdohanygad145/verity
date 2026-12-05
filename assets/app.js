@@ -1467,17 +1467,27 @@
   }
 
   function quotaBlock(){
-    if(!window.Server||!Server.usage)return 0;
-    var u=Server.usage(),t=Math.floor(Date.now()/1000);
-    return Math.max(u&&u.retryAt>t?u.retryAt:0,Server.serviceRetryAt&&Server.serviceRetryAt()>t?Server.serviceRetryAt():0);
+    if(!window.Server||!Server.serviceRetryAt)return 0;
+    var t=Math.floor(Date.now()/1000),r=Server.serviceRetryAt();
+    return r>t?r:0;
   }
   function paintUsage(){
     var n=document.getElementById("usageNotice"),u=window.Server&&Server.usage&&Server.usage();
     if(!n)return;
-    n.hidden=!u&&!quotaBlock();if(n.hidden)return;
-    var ar=state.ui.lang==="ar",stop=quotaBlock();
-    function date(t){return t?new Date(t*1000).toLocaleString(ar?"ar-EG":"en-GB",{dateStyle:"medium",timeStyle:"short"}):"—";}
-    n.textContent=(u?(ar?"طلبات النموذج المتبقية: ":"Model calls remaining: ")+u.short.remaining+"/"+u.short.limit+" (5h) · "+u.week.remaining+"/"+u.week.limit+" (7d)\n"+(ar?"التجديد: ":"Resets: ")+date(u.short.resetAt)+" / "+date(u.week.resetAt):"")+(stop?"\n"+(ar?"وصلت للحد المتاح أو الخدمة مزدحمة. حاول مجددًا بعد: ":"Usage limit or service busy. Try again after: ")+date(stop):"");
+    var ar=state.ui.lang==="ar",stop=quotaBlock(),lines=[],t=Math.floor(Date.now()/1000);
+    function date(v){return v?new Date(v*1000).toLocaleString(ar?"ar-EG":"en-GB",{dateStyle:"medium",timeStyle:"short"}):"—";}
+    var names=ar?{chat:"الشات",deep:"التفكير العميق",clinical:"الحالات الطبية",exam:"الامتحانات",files:"الملفات المرسلة"}:{chat:"Chat",deep:"Deep think",clinical:"Clinical",exam:"Exams",files:"Submitted files"};
+    if(u&&u.categories)Object.keys(names).forEach(function(c){
+      var x=u.categories[c];if(!x)return;
+      var short=x.short.resetAt&&x.short.resetAt<=t?x.short.limit:x.short.remaining;
+      var week=x.week.resetAt&&x.week.resetAt<=t?x.week.limit:x.week.remaining;
+      var blocked=Math.max(short===0?x.short.resetAt||0:0,week===0?x.week.resetAt||0:0);
+      lines.push(names[c]+": "+short+"/"+x.short.limit+" (5h) · "+week+"/"+x.week.limit+" (7d)"+(blocked>t?" — "+(ar?"يتجدد ":"Resets ")+date(blocked):""));
+    });
+    var last=window.Server&&Server.lastLimit&&Server.lastLimit();
+    if(last&&last.retryAt>t&&["user_limit","file_limit"].includes(last.code))lines.push((ar?"بلغت حد ":"Limit reached: ")+(names[last.category]||last.category)+" · "+date(last.retryAt));
+    if(stop)lines.push((ar?"الخدمة مشغولة أو الحصة العامة انتهت. حاول بعد: ":"Service capacity reached. Try again after: ")+date(stop));
+    n.hidden=!lines.length;n.textContent=lines.join("\n");
   }
   function updateSendState() {
     var noKey = !hasAnyKey();
@@ -1519,7 +1529,7 @@
 
   function send(text, toolId, retrying, opts) {
     opts = opts || {};
-    if(quotaBlock()){paintUsage();return;}
+    if(quotaBlock()){paintUsage();toast(state.ui.lang==='ar'?'الحصة العامة غير متاحة مؤقتًا.':'Service temporarily limited.');return;}
     if(document.documentElement.hasAttribute("data-account-scope")&&!cloudModelAvailable()){toast("Model service is not ready. Sign in again or try later.");return;}
     if (hydrating) { toast("Restoring saved attachments. Try again shortly."); return; }
     if (state.streaming) return;
@@ -2412,7 +2422,7 @@
 
   function updateBudget() {
     if (!el.budgetChip) return;
-    if(window.Server&&Server.usage&&Server.usage()){var u=Server.usage();el.budgetChip.hidden=false;el.budgetChip.textContent=u.short.remaining+'/'+u.short.limit+' · 5h';return;}
+    if(window.Server&&Server.usage&&Server.usage()){var u=Server.usage();el.budgetChip.hidden=false;el.budgetChip.textContent=u.short.remaining+'/'+u.short.limit+' chat · 5h';return;}
     var n = (window.Agent && Agent.callsToday) ? Agent.callsToday() : 0;
     el.budgetChip.hidden = false;
     el.budgetChip.textContent = n + (n === 1 ? " call today" : " calls today");
