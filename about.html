@@ -5,7 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>About · Verity</title>
 <meta name="description" content="What Verity is, how it works, and who makes it." />
-<meta name="theme-color" content="#fcfbf9" />
+<meta name="theme-color" content="#0b0b0d" />
+<script>
+try {
+  var th = JSON.parse(localStorage.getItem("zill.ui.v1") || "{}").theme;
+  document.documentElement.setAttribute("data-theme", th === "light" ? "light" : "dark");
+} catch (e) {
+  document.documentElement.setAttribute("data-theme", "dark");
+}
+</script>
 <link rel="stylesheet" href="assets/fonts.css" />
 <link rel="stylesheet" href="assets/styles.css" />
 </head>
@@ -31,7 +39,7 @@
   <h2>How it works</h2>
   <ul>
     <li><strong>Grounded in your files.</strong> Upload a lecture, a slide photo or a PDF and ask from there. The My Files skill answers only from what you uploaded, and cites the file and the page.</li>
-    <li><strong>A visible trail.</strong> A hard question runs in three passes: a plan, a draft, then a review that checks the claims and recomputes the numbers. You see the plan and the draft above the answer. The review stays behind it.</li>
+    <li><strong>A visible trail.</strong> Most questions are answered in a single call. Turn on Deep think and it plans first, then writes, so a hard answer costs two calls. You see both steps above the answer, with the call count beside them.</li>
     <li><strong>Nothing invented.</strong> The agent is told to mark what is uncertain, to say when it is answering from general knowledge, and never to invent a dose, a reference or a page number.</li>
   </ul>
 
