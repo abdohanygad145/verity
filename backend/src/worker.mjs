@@ -437,6 +437,7 @@ async function route(req,env){
    }
    if(!publicPage&&!identity)return redirect(env.APP_ORIGIN+"/login.html");
    const ocr=p==="/ocr"||p==="/ocr/"||p==="/ocr.html"||p.startsWith("/assets/ocr/vendor/");
+   if(p==="/local"||p==="/local/"||p==="/local.html")return redirect(env.APP_ORIGIN+"/");
    const offline=p==="/offline"||p==="/offline.html";
    const local=p==="/local"||p==="/local/"||p==="/local.html"||p.startsWith("/assets/local/");
    if(local&&env.LOCAL_AI_ENABLED!=="true")fail(404,"not_found");
