@@ -54,8 +54,8 @@ const mediaLink=make("a","tool-btn");mediaLink.href="media.html";mediaLink.id="m
 move("tools",plusPanel);wrap.append(plusPanel);form.append(plus);menu(plus,plusPanel);
 const disclaimer=make("p","classic-disclaimer");wrap.append(disclaimer);
 const limit=make("p","classic-limit");limit.hidden=true;limit.setAttribute("role","status");wrap.insertBefore(limit,form);
-function limits(){const lines=String(usage?.textContent||"").split("\n").filter(l=>/Limit reached|Service capacity reached|بلغت حد|الحصة العامة انتهت|الخدمة مشغولة/i.test(l));const text=lines.join("\n");if(limit.textContent!==text)limit.textContent=text;limit.hidden=!text;}
-if(usage){new MutationObserver(limits).observe(usage,{childList:true,characterData:true,subtree:true});limits();}
+function limits(){const lines=String(usage?.textContent||"").split("\n").filter(l=>/Limit reached|Service capacity reached|بلغت حد|الحصة العامة انتهت|الخدمة مشغولة/i.test(l));const local=window.VerityHybrid?.ready?.()&&$("deepBtn")?.getAttribute("aria-pressed")!=="true";const text=local?"":lines.join("\n");if(limit.textContent!==text)limit.textContent=text;limit.hidden=!text;}
+if(usage){new MutationObserver(limits).observe(usage,{childList:true,characterData:true,subtree:true});limits();}window.addEventListener("verity-local-state",limits);
 const active=make("div","classic-active"),activeLabel=make("span"),clear=btn("classicClearMode","");clear.textContent="×";accessible(clear,"Clear active mode","إلغاء الوضع الحالي");active.append(activeLabel,clear);wrap.insertBefore(active,form);active.hidden=true;
 const skill=$("skillBtn"),deep=$("deepBtn"),activeSkill=$("skillActive");
 function paintMode(){
@@ -63,9 +63,9 @@ function paintMode(){
  const text=[selected,thinking?(ar()?"تفكير عميق":"Deep think"):""].filter(Boolean).join(" · ");
  if(activeLabel.textContent!==text)activeLabel.textContent=text;active.hidden=!text;
 }
-clear.onclick=()=>{if(deep?.getAttribute("aria-pressed")==="true"&&!deep.disabled)deep.click();if(activeSkill&&!activeSkill.hidden){skill.click();const picker=$("skillPicker"),none=picker?.querySelector("button");if(none)none.click();else closeSkill();}paintMode();};
+clear.onclick=()=>{if(deep?.getAttribute("aria-pressed")==="true")$("autoModeBtn")?.click();if(activeSkill&&!activeSkill.hidden){skill.click();const picker=$("skillPicker"),none=picker?.querySelector("button");if(none)none.click();else closeSkill();}paintMode();};
 if(activeSkill)new MutationObserver(paintMode).observe(activeSkill,{attributes:true,childList:true,characterData:true,subtree:true});
-if(deep)new MutationObserver(paintMode).observe(deep,{attributes:true,attributeFilter:["aria-pressed"]});
+if(deep)new MutationObserver(()=>{paintMode();limits();}).observe(deep,{attributes:true,attributeFilter:["aria-pressed"]});
 document.addEventListener("click",e=>{menus.forEach(m=>{if(!m.panel.contains(e.target)&&!m.button.contains(e.target))shut(m);});});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){const open=menus.find(m=>!m.panel.hidden);if(open){shut(open,true);e.preventDefault();}else if(!$("skillPicker")?.hidden){closeSkill();brand.focus();}else if(!search.hidden){searchBtn.click();searchBtn.focus();}}});
 const desktop=()=>matchMedia("(min-width:901px)").matches;
