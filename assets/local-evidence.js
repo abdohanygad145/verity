@@ -1,6 +1,6 @@
 (function(root){
 "use strict";
-function cloudOnly(q){return /(?:\b(?:clinical case|patient|diagnos(?:is|e|tic)|differential|treat(?:ment)?|dos(?:e|age)|prescri\w+|management|red flags?|contraindication|guidelines?|emergency|pregnan\w+|drug interaction|complex|in-depth|systematic review|mcq|exams?)\b|حالة\s*(?:سريرية|طبية|مريض)|مريض|تشخيص|علاج|جرعة|أعراض|اعراض|وصفة|طوارئ|حامل|إرشادات|ارشادات|امتحان|اختبار|تحليل\s*متعمق)/i.test(String(q||""));}
+function cloudOnly(q){return /(?:\b(?:clinical case|case vignette|patient|years? old|year-old|diagnos(?:is|e|tic)|differential|treat(?:ment)?|dos(?:e|age)|prescri\w+|management|red flags?|contraindication|guidelines?|emergency|pregnan\w+|drug interaction|complex|in-depth|systematic review|mcq|exams?)\b|حالة\s*(?:سريرية|طبية|مريض)|(?:رجل|امرأة|طفل|شاب)\s*(?:عمره|عمرها|يبلغ)|مريض|تشخيص|علاج|جرعة|أعراض|اعراض|وصفة|طوارئ|حامل|إرشادات|ارشادات|امتحان|اختبار|تحليل\s*متعمق)/i.test(String(q||""));}
 function safeQuery(q){return typeof q==="string"&&q.trim().length>=3&&q.length<=240&&!/@|https?:\/\/|\b\d{7,}\b/i.test(q);}
 function sources(rows,medical){const out=[],seen=new Set();for(const r of rows||[]){if(!r||typeof r.url!=="string"||typeof r.snippet!=="string")continue;let url;try{url=new URL(r.url);if(url.protocol!=="https:"||url.username||url.password)continue;}catch(_){continue;}
 if(medical&&(!(root.WebSearch?.trustedClinical?.(url.href))||!["abstract","search excerpt"].includes(r.evidenceType)))continue;
