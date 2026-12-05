@@ -49,3 +49,5 @@ CREATE INDEX IF NOT EXISTS reminder_user ON study_reminders(user_id,created);
 
 CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,key_version INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,created INTEGER NOT NULL,mail_status TEXT NOT NULL DEFAULT 'pending');
 CREATE INDEX IF NOT EXISTS support_created ON support_tickets(created);
+
+CREATE TABLE IF NOT EXISTS provider_health (provider TEXT NOT NULL,model TEXT NOT NULL,attempts INTEGER NOT NULL,successes INTEGER NOT NULL,total_ms INTEGER NOT NULL,last_status INTEGER NOT NULL,blocked_until INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(provider,model));
