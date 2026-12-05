@@ -103,12 +103,13 @@
   }
 
   /* ---------- Serper (مفتاح اختياري) ---------- */
+  function serverSearch(){return !!(window.Server&&window.Server.canSearch&&window.Server.canSearch());}
+  function googleRequest(term,key,medical,body){
+    if(!key&&serverSearch())return window.Server.search(term,medical).then(function(r){return {json:r.ok?r.data:null};});
+    return timedFetch("https://google.serper.dev/search",{method:"POST",headers:{"X-API-KEY":key,"Content-Type":"application/json"},body:JSON.stringify(body)});
+  }
   function serper(term, key) {
-    return timedFetch("https://google.serper.dev/search", {
-      method: "POST",
-      headers: { "X-API-KEY": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ q: term, num: 5 })
-    }).then(function (r) {
+    return googleRequest(term,key,false,{q:term,num:5}).then(function (r) {
       var organic = (r.json && r.json.organic) || [];
       return organic.slice(0, 5).map(function (x) {
         return {
@@ -219,7 +220,7 @@
     queries.forEach(function (term) {
       tasks.push(wiki(term));
       tasks.push(ddg(term));
-      if (key) tasks.push(serper(term, key));
+      if (key || serverSearch()) tasks.push(serper(term, key));
     });
     if (medical) tasks.push(pubmed(queries[0]));
 
@@ -260,11 +261,7 @@
 
   function clinicalGoogle(term, key) {
     var sites = "(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
-    return timedFetch("https://google.serper.dev/search", {
-      method: "POST",
-      headers: { "X-API-KEY": key, "Content-Type": "application/json" },
-      body: JSON.stringify({ q: term + " " + sites, num: 8 })
-    }).then(function (r) {
+    return googleRequest(term,key,true,{q:term+" "+sites,num:8}).then(function (r) {
       return ((r.json && r.json.organic) || []).filter(function (x) {
         return trustedClinical(x.link) && clean(x.snippet).length >= 40;
       }).map(function (x) {
@@ -312,7 +309,7 @@
       pub = pub.then(function (previous) { return clinicalPubMed(q).then(function (next) { return previous.concat(next); }); });
     });
     tasks.push(pub);
-    if (key) queries.slice(0, 2).forEach(function (q) { tasks.push(clinicalGoogle(q, key)); });
+    if (key || serverSearch()) queries.slice(0, 2).forEach(function (q) { tasks.push(clinicalGoogle(q, key)); });
     return Promise.all(tasks.map(function (p) { return p.catch(function () { return []; }); })).then(function (groups) {
       var seen = new Set(), out = [];
       // Keep both official search excerpts and actual abstracts; neither is full-text review.
@@ -326,7 +323,7 @@
       var google = out.filter(function (r) { return r.evidenceType === "search excerpt"; }).slice(0, 4);
       var pubmed = out.filter(function (r) { return r.evidenceType === "abstract"; }).slice(0, 4);
       return { queries: queries, results: google.concat(pubmed), attempted: true,
-        googleConfigured: !!key, googleResults: google.length, pubmedResults: pubmed.length };
+        googleConfigured: !!key || serverSearch(), googleResults: google.length, pubmedResults: pubmed.length };
     });
   };
   W.trustedClinical = trustedClinical;
