@@ -188,7 +188,7 @@ function providers(env,tier,vision){
      list.push({id:"cloudflare",model,key:env.CF_AI_API_TOKEN,account:env.CF_AI_ACCOUNT_ID,day:bounded(env.CF_AI_DAILY_CALLS,40,1,200),rpm:bounded(env.CF_AI_RPM,4,1,20)});
  }
  if(tier==="deep"&&!vision)list.sort((a,b)=>(a.id==="groq"?0:a.id==="gemini"?1:2)-(b.id==="groq"?0:b.id==="gemini"?1:2));
- return list;
+ return list.filter(p=>env["DISABLE_"+p.id.toUpperCase()]!=="true");
 }
 async function callProvider(p,payload){
  let endpoint,body,headers={"Content-Type":"application/json"};
