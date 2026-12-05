@@ -1178,21 +1178,6 @@
       notice.textContent = state.ui.lang === "ar" ? "توقف الرد قبل اكتماله." : "Response stopped before completion.";
       main.appendChild(notice);
     }
-    if (false && msg.error) {
-      var errBox = document.createElement("div");
-      errBox.className = "msg__error";
-      var map = {
-        daily_limit: "Daily limit reached.",
-        forbidden: "The server refused this site for now.",
-        network: "Network problem: could not reach the server.",
-        timeout: "The server took too long to answer.",
-        unavailable: "The server is unavailable right now.",
-        files_need_key: "Files need a personal key."
-      };
-      errBox.textContent = msg.errorText || map[msg.error] || "Something went wrong. Nothing was invented to fill the gap.";
-      main.appendChild(errBox);
-    }
-
     var hasPlan = !!(msg.reasoning && ((msg.reasoning.steps || []).some(function (st) { return st.kind === "plan"; }) || msg.reasoning.plan));
     var hasSteps = !!(msg.reasoning && msg.reasoning.steps && msg.reasoning.steps.length);
     if (msg.reasoning && (hasPlan || hasSteps)) {
@@ -1229,10 +1214,10 @@
       main.appendChild(det);
     }
 
-    if (!hasPlan && !hasSteps && !msg.streaming && msg.content) {
+    if (!hasPlan && !hasSteps && !msg.streaming && msg.content && typeof msg.calls === "number") {
       var callLine = document.createElement("div");
       callLine.className = "call-line";
-      callLine.textContent = callLabel(msg.calls || 1);
+      callLine.textContent = callLabel(msg.calls);
       main.appendChild(callLine);
     }
 
@@ -1545,12 +1530,13 @@
         paint();
       }
     }).catch(function (err) {
-      if (err && err.aborted) { assistantMsg.interrupted = true; return; }
+      if ((err && err.aborted) || (state.controller && state.controller.signal.aborted)) { assistantMsg.interrupted = true; return; }
       assistantMsg.error = (err && err.code) || "unknown";
       assistantMsg.errorText = (err && err.detail) || "";
       if (assistantMsg.error === "nokey") openSettings();
     }).then(function (res) {
-      if (res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
+      if (state.controller && state.controller.signal.aborted) assistantMsg.interrupted = true;
+      if (!assistantMsg.interrupted && res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
       if (res && typeof res.calls === "number") assistantMsg.calls = res.calls;
       if (!assistantMsg.content && !assistantMsg.error && !assistantMsg.interrupted) assistantMsg.error = "empty";
       if (res && res.attempts) assistantMsg.attempts = res.attempts;
