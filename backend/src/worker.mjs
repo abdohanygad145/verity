@@ -1,3 +1,4 @@
+import {healthRows,availableByHealth,recordHealth} from "./provider-health.mjs";
 import {orderedModels,publicInventory,budgetScope} from "./model-pool.mjs";
 import {imageModels,validPrompt,generate} from "./images.mjs";
 import {validateTicket,notifyOwner} from "./support.mjs";
@@ -218,7 +219,9 @@ async function model(req,env,u){
  sameOrigin(req,env);requireUser(u);
  const b=await body(req);if(typeof b.operation!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.operation))fail(400,"operation_required");
  const payload=modelPayload(b,false),vision=payload.contents.some(m=>m.parts.some(p=>p.inlineData));
- const list=providers(env,b.tier,vision,b.avoidProvider);
+ const candidates=providers(env,b.tier,vision,b.avoidProvider);
+ const list=availableByHealth(candidates,await healthRows(env.DB).catch(()=>[]),now());
+ if(candidates.length&&!list.length)fail(429,"providers_busy",{retryAt:now()+30});
  if(!list.length)fail(503,"model_unavailable");
 
  const t=now(),token=random();
@@ -239,7 +242,8 @@ async function model(req,env,u){
    try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,5000));}
    catch(e){if(e.status===429){globalFull=true;retryAt=e.details?.retryAt||((Math.floor(t/86400)+1)*86400);break;}throw e;}
    attempted=true;upstreamAttempts++;
-   let result;try{result=await callProvider(provider,payload);}catch(_){retryAt=Math.min(retryAt,t+60);continue;}
+   let result;const started=Date.now();try{result=await callProvider(provider,payload);}catch(_){await recordHealth(env.DB,provider,0,Date.now()-started,now()).catch(()=>{});retryAt=Math.min(retryAt,t+60);continue;}
+   await recordHealth(env.DB,provider,result.ok?200:result.status,Date.now()-started,now()).catch(()=>{});
    if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[]});
    // Do not bypass a refusal or content policy by switching providers.
    if(![429,500,502,503,504,401,403,404].includes(result.status))fail(422,"incomplete_answer");
@@ -385,6 +389,7 @@ async function imageRoute(req,env,u){
 }
 async function adminRoute(req,env,u,p){
  if(!isOwner(u,env))fail(404,"not_found");
+ if(p==="/api/admin/health"&&req.method==="GET")return json({models:await healthRows(env.DB)});
  if(p==="/api/admin/readiness"&&req.method==="GET"){
  const keys=["GEMINI_API_KEY","GROQ_API_KEY","CEREBRAS_API_KEY","NVIDIA_API_KEY","SAMBANOVA_API_KEY","OPENROUTER_API_KEY","CF_AI_API_TOKEN","CF_AI_ACCOUNT_ID","GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","FIREBASE_PROJECT_ID","FIREBASE_WEB_API_KEY","DATA_KEY_V1","QUOTA_SECRET","ADMIN_USER_ID","SUPPORT_EMAIL","SUPPORT_FROM"];
  return json({configured:Object.fromEntries(keys.map(k=>[k,typeof env[k]==="string"&&!!env[k].trim()&&!env[k].includes("REPLACE_WITH")])),freePlanAttested:env.FREE_PLAN_CONFIRMED==="true",emailAuthConfigured:firebaseReady(env),imageCandidates:imageModels(env),mailBindingConfigured:!!env.SUPPORT_MAIL?.send,providerInventory:publicInventory(env),origin:env.APP_ORIGIN});
@@ -470,5 +475,5 @@ async function route(req,env){
 export { modelPayload, seal, openWorkspace, reserve, sameOrigin, body };
 export default {
  async fetch(req,env){try{return await route(req,env);}catch(e){const status=Number.isInteger(e.status)&&e.status>=400&&e.status<=599?e.status:500;return json({error:status===500?"internal_error":e.message,...(status!==500&&e.details?e.details:{})},status,e.details?.retryAt?{"Retry-After":String(Math.max(1,e.details.retryAt-now()))}:{});}},
- async scheduled(event,env,ctx){const cutoff=now();if(event.cron==="*/5 * * * *"){ctx.waitUntil(deliverReminders(env,cutoff,openWorkspace));return;}ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff),env.DB.prepare("DELETE FROM study_operations WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM support_tickets WHERE created<=?").bind(cutoff-90*86400),env.DB.prepare("DELETE FROM telegram_codes WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM study_reminders WHERE created<=? AND status!='pending'").bind(cutoff-90*86400)]));}
+ async scheduled(event,env,ctx){const cutoff=now();if(event.cron==="*/5 * * * *"){ctx.waitUntil(deliverReminders(env,cutoff,openWorkspace));return;}ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM provider_health WHERE updated<=?").bind(cutoff-30*86400),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff),env.DB.prepare("DELETE FROM study_operations WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM support_tickets WHERE created<=?").bind(cutoff-90*86400),env.DB.prepare("DELETE FROM telegram_codes WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM study_reminders WHERE created<=? AND status!='pending'").bind(cutoff-90*86400)]));}
 };
