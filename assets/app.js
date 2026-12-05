@@ -126,7 +126,7 @@
       confirmClear: "تمسح كل الذاكرة؟",
       memoryCleared: "الذاكرة اتمسحت",
       privacyTitle: "البيانات والخصوصية",
-      privacyBody: "المحادثات والذاكرة محفوظة محليًا دون تشفير إضافي. الطلبات ومحتوى الملفات قد تُرسل لمزود النموذج أو خادم الضيوف، واستعلامات البحث لمحرك البحث. لا ترفع بيانات مرضى قابلة للتعريف.",
+      privacyBody: "في النسخة السحابية، المحادثات والذاكرة محفوظة في خزنة محلية مشفرة عند تفعيلها، أو في ذاكرة الجلسة فقط. نسخة GitHub Pages القديمة غير مشفرة. الطلبات ومحتوى الملفات قد تُرسل لمزود النموذج أو خادم الضيوف، واستعلامات البحث لمحرك البحث. لا ترفع بيانات مرضى قابلة للتعريف.",
       keysTitle: "المفاتيح",
       keysHelp: "حط أي مفتاح عندك في أي خانة، والتطبيق بيحفظه في مكانه الصح لوحده. المفتاح الأول هو الأساسي، والباقي اختياري — التطبيق بيستخدم اللي متاح.",
       keyWarn: "المفاتيح في الذاكرة أثناء الجلسة فقط افتراضيًا؛ يمكنك حفظها في خزنة مشفرة اختيارية.",
@@ -228,7 +228,7 @@
       confirmClear: "Clear all memory?",
       memoryCleared: "Memory cleared",
       privacyTitle: "Data and privacy",
-      privacyBody: "Chats and memory are stored locally without application-level encryption. Requests and selected file content may go to model providers or the guest Worker; queries may go to search services. Never upload identifiable patient information.",
+      privacyBody: "On the hosted workspace, chats and memory are encrypted locally when you opt into the vault; temporary sessions are memory-only. Legacy GitHub Pages storage is not encrypted. Requests and selected file content may go to model providers or the guest Worker; queries may go to search services. Never upload identifiable patient information.",
       keysTitle: "Keys",
       keysHelp: "Paste any key into any slot; the app files it in the right place. The first key is the primary one and the rest are optional — it uses whatever is available.",
       keyWarn: "Keys stay in memory for this session by default. Optional encrypted vault storage requires a passphrase.",
@@ -1771,9 +1771,9 @@
 
       F.extract(file).then(function (att) {
         att._file = file;
-        if (att.text && att.text.length > PERSIST_TEXT_CHARS && F.saveFullText) F.saveFullText(att.id, att.text);
         var i = state.attachments.indexOf(placeholder);
         if (i === -1) return;
+        if (att.text && att.text.length > PERSIST_TEXT_CHARS && F.saveFullText) F.saveFullText(att.id, att.text);
         state.attachments[i] = att;
         renderAttachStrip();
         updateSendState();
@@ -2050,6 +2050,7 @@
       var r=await Server.cloud("/api/account","DELETE");if(r.ok)location.reload();else say("Cloud deletion failed.");
     });
     if(Server.probe)Server.probe().then(function(){paint();if(Server.getUsage)Server.getUsage();});
+    document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&document.documentElement.hasAttribute("data-account-scope")&&Server.probe)Server.probe().then(paint);});
     window.addEventListener('verity-usage',function(){updateBudget();updateSendState();});
     var lastBlocked=false;setInterval(function(){var blocked=!!quotaBlock();if(lastBlocked&&!blocked&&Server.getUsage)Server.getUsage();lastBlocked=blocked;paintUsage();if(!blocked)updateSendState();},15000);
   }
