@@ -16,5 +16,5 @@ for(const [pkg,name] of [["tesseract.js","tesseract"],["tesseract.js-core","tess
 }
 console.log("Staged public assets and local OCR engine. Backend files and local secrets are excluded.");
 await mkdir(resolve(target,"assets/local"),{recursive:true});
-for(const [input,output] of [["local-entry.mjs","entry.js"],["local-worker.mjs","worker.js"]])await build({entryPoints:[resolve(base,"backend",input)],outfile:resolve(target,"assets/local",output),bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,legalComments:"linked"});
+for(const [input,output] of [["local-entry.mjs","entry.js"],["local-worker.mjs","worker.js"],["hybrid-engine.mjs","hybrid.js"]])await build({entryPoints:[resolve(base,"backend",input)],outfile:resolve(target,"assets/local",output),bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true,legalComments:"linked"});
 console.log("Staged WebLLM engine. Model weights are downloaded only on explicit user consent.");
