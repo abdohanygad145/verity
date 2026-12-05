@@ -13,7 +13,7 @@
   "use strict";
 
   var A = {};
-  var LS_MEMORY = "zill.memory.v1";
+  var LS_MEMORY = (window.verityStorageKey||function(x){return x;})("zill.memory.v1");
   var MAX_CONTEXT_CHARS = 60000;
 
   /* ============================================================
@@ -200,7 +200,7 @@
   /* ============================================================
      الميزانية اليومية للتفكير العميق
      ============================================================ */
-  var LS_BUDGET = "zill.budget.v1";
+  var LS_BUDGET = (window.verityStorageKey||function(x){return x;})("zill.budget.v1");
   var DAILY_DEEP_LIMIT = 40;
 
   function todayKey() {
@@ -221,7 +221,7 @@
   };
 
   /* ---------- عدّاد النداءات: كل نداء للموديل بيتحسب، عشان يشوف تكلفة كل سؤال ---------- */
-  var LS_CALLS = "zill.calls.v1";
+  var LS_CALLS = (window.verityStorageKey||function(x){return x;})("zill.calls.v1");
 
   function callsState() {
     var raw = null;
