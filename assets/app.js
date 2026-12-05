@@ -1204,8 +1204,8 @@
         var label = st.kind === "plan" ? t("reasonPlan")
           : (st.kind === "draft" ? t("reasonDraft")
           : (st.kind === "search" ? t("searchedWeb")
-          : (st.kind === "browse" ? "Opened the page" : "")));
-        var cls = "reason__step" + (st.kind === "search" || st.kind === "browse" ? " reason__step--search" : "");
+          : (st.kind === "browse" ? "Opened the page" : (st.kind === "review" ? (state.ui.lang === "ar" ? "مراجعة الأدلة" : "Evidence review") : ""))));
+        var cls = "reason__step" + (st.kind === "search" || st.kind === "browse" || st.kind === "review" ? " reason__step--search" : "");
         return '<div class="' + cls + '"><span class="reason__label">' + escapeHtml(label) + '</span><div class="reason__text">' +
           escapeHtml(st.kind === "plan" ? (state.ui.lang === "ar" ? "تم إعداد خطة للإجابة." : "An answer plan was generated.") : st.kind === "draft" ? (state.ui.lang === "ar" ? "تم إعداد مسودة." : "A draft was generated.") : (st.text || "")) + "</div></div>";
       }).join("");
