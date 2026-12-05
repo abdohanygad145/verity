@@ -181,7 +181,7 @@ async function callProvider(p,payload){
  let endpoint,body,headers={"Content-Type":"application/json"};
  if(p.id==="gemini"){endpoint="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(p.model)+":generateContent";headers["x-goog-api-key"]=p.key;body=payload;}
  else{
-  endpoint=p.id==="groq"?"https://api.groq.com/openai/v1/chat/completions":p.id==="cloudflare"?"https://api.cloudflare.com/client/v4/accounts/"+p.account+"/ai/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
+  endpoint=p.id==="groq"?"https://api.groq.com/openai/v1/chat/completions":p.id==="cloudflare"?"https://api.cloudflare.com/client/v4/accounts/"+p.account+"/ai/v1/chat/completions":p.id==="cerebras"?"https://api.cerebras.ai/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
   headers.Authorization="Bearer "+p.key;
   body={model:p.model,messages:[{role:"system",content:payload.systemInstruction.parts[0].text},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(x=>x.text||"").join("\n")}))],temperature:payload.generationConfig.temperature,max_completion_tokens:Math.min(8192,payload.generationConfig.maxOutputTokens)};
   if(p.id==="cloudflare"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;body.options={rejectIfBusy:true};}
@@ -383,7 +383,7 @@ async function imageRoute(req,env,u){
 async function adminRoute(req,env,u,p){
  if(!isOwner(u,env))fail(404,"not_found");
  if(p==="/api/admin/readiness"&&req.method==="GET"){
- const keys=["GEMINI_API_KEY","GROQ_API_KEY","OPENROUTER_API_KEY","CF_AI_API_TOKEN","CF_AI_ACCOUNT_ID","GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","FIREBASE_PROJECT_ID","FIREBASE_WEB_API_KEY","DATA_KEY_V1","QUOTA_SECRET","ADMIN_USER_ID","SUPPORT_EMAIL","SUPPORT_FROM"];
+ const keys=["GEMINI_API_KEY","GROQ_API_KEY","CEREBRAS_API_KEY","OPENROUTER_API_KEY","CF_AI_API_TOKEN","CF_AI_ACCOUNT_ID","GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","FIREBASE_PROJECT_ID","FIREBASE_WEB_API_KEY","DATA_KEY_V1","QUOTA_SECRET","ADMIN_USER_ID","SUPPORT_EMAIL","SUPPORT_FROM"];
  return json({configured:Object.fromEntries(keys.map(k=>[k,typeof env[k]==="string"&&!!env[k].trim()&&!env[k].includes("REPLACE_WITH")])),freePlanAttested:env.FREE_PLAN_CONFIRMED==="true",emailAuthConfigured:firebaseReady(env),imageCandidates:imageModels(env),mailBindingConfigured:!!env.SUPPORT_MAIL?.send,providerInventory:publicInventory(env),origin:env.APP_ORIGIN});
  }
  if(p==="/api/admin/support"&&req.method==="GET"){
