@@ -7,7 +7,7 @@
 (function (global) {
   "use strict";
 
-  var LS_SKILLS = "zill.skills.v1";
+  var LS_SKILLS = (window.verityStorageKey||function(x){return x;})("zill.skills.v1");
 
   var DEFAULTS = [
     {
