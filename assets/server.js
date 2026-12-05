@@ -56,8 +56,9 @@
    });
  }
  function search(q,medical){return canSearch()?request("","/api/search","POST",{q:q,medical:!!medical,operation:activeOperation},null,18000):Promise.resolve({ok:false,code:"search_unavailable"});}
+ function localSearch(q,medical,signal){return canSearch()&&caps.localAI?request("","/api/search/local","POST",{q:q,medical:!!medical},signal,18000):Promise.resolve({ok:false,code:"search_unavailable"});}
  function cloud(path,method,value){return caps&&caps.authenticated?request("",path,method,value).then(function(r){if(r.code==="account_changed"||r.code==="sign_in_required")global.location.replace("/login.html");return r;}):Promise.resolve({ok:false,code:"sign_in_required"});}
  // These integrations stay unavailable until separately authenticated and audited.
  function unavailable(){return Promise.resolve({ok:false,code:"unavailable",reason:"no-server"});}
- global.Server={beginStudy:beginStudy,endStudy:endStudy,lastLimit:function(){return lastLimit;},getUsage:getUsage,usage:function(){return latestUsage;},serviceRetryAt:function(){return serviceRetryAt;},probe:probe,capabilities:function(){return caps;},advanced:advanced,canSearch:canSearch,configured:configured,chat:chat,model:model,search:search,cloud:cloud,telegramLive:function(){return false;},browseLive:function(){return false;},browse:unavailable,linkTelegram:unavailable,base:function(){return caps?"":legacy;}};
+ global.Server={beginStudy:beginStudy,endStudy:endStudy,lastLimit:function(){return lastLimit;},getUsage:getUsage,usage:function(){return latestUsage;},serviceRetryAt:function(){return serviceRetryAt;},probe:probe,capabilities:function(){return caps;},advanced:advanced,canSearch:canSearch,configured:configured,chat:chat,model:model,search:search,localSearch:localSearch,cloud:cloud,telegramLive:function(){return false;},browseLive:function(){return false;},browse:unavailable,linkTelegram:unavailable,base:function(){return caps?"":legacy;}};
 })(window);
