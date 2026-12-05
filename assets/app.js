@@ -675,6 +675,22 @@
     });
   }
 
+  function renderAnswer(root, content, streaming) {
+    if (!window.VerityVisuals) { root.innerHTML = renderMarkdown(content); fixBidi(root); return; }
+    root.textContent = "";
+    window.VerityVisuals.segments(content, streaming).forEach(function (part) {
+      if (part.widget) {
+        if (!streaming) root.appendChild(window.VerityVisuals.render(document, part.widget, state.ui.lang));
+      } else if (part.text.trim()) {
+        var block = document.createElement("div");
+        block.className = "answer-prose";
+        block.innerHTML = renderMarkdown(part.text);
+        fixBidi(block);
+        root.appendChild(block);
+      }
+    });
+  }
+
   function renderMarkdown(src) {
     var text = String(src == null ? "" : src);
     var html = "";
@@ -1166,8 +1182,7 @@
     if (msg.streaming && !msg.content) {
       bodyEl.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
     } else {
-      bodyEl.innerHTML = renderMarkdown(msg.content || "");
-      fixBidi(bodyEl);
+      renderAnswer(bodyEl, msg.content || "", msg.streaming);
     }
 
     main.appendChild(meta);
@@ -1253,7 +1268,8 @@
       copyBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
       copyBtn.addEventListener("click", function () {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(msg.content || "").then(function () { toast(t("copied")); });
+          var plain = window.VerityVisuals ? window.VerityVisuals.plain(msg.content) : (msg.content || "");
+          navigator.clipboard.writeText(plain).then(function () { toast(t("copied")); }, function () { fallbackCopy(plain); toast(t("copied")); });
         }
       });
       actions.appendChild(copyBtn);
@@ -1316,17 +1332,16 @@
   function updateStreamingNode(msg) {
     var node = el.messages.querySelector('[data-body="' + msg.id + '"]');
     if (!node) { renderMessages(); return; }
-    node.innerHTML = msg.content
-      ? renderMarkdown(msg.content)
-      : '<span class="typing"><span></span><span></span><span></span></span>';
-    if (msg.content) fixBidi(node);
+    if (msg.content) renderAnswer(node, msg.content, msg.streaming);
+    else node.innerHTML = '<span class="typing"><span></span><span></span></span>';
+
   }
 
   /* ============================================================
      الصوت: قراءة الردود (SpeechSynthesis، مفيش أي API)
      ============================================================ */
   function plainForSpeech(md) {
-    return String(md || "")
+    return String(window.VerityVisuals ? window.VerityVisuals.prose(md) : (md || ""))
       .replace(/```[\s\S]*?```/g, " ")
       .replace(/`([^`]*)`/g, "$1")
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
