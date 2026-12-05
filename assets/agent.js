@@ -784,7 +784,7 @@
     });
   }
 
-  A.sendToAgent = function (req) {
+  function sendInternal(req) {
     req = req || {};
 
     var messages = buildMessages(req);
@@ -879,6 +879,22 @@
           deep: false
         };
       });
+    });
+  };
+
+  A.category=function(req){
+    req=req||{};var q=lastUserText(req.messages||[]).slice(0,4000);
+    if(examRequested(req,q))return "exam";
+    if((!req.skill||req.skill.id!=="myfiles")&&(isClinical(q)||(req.skill&&req.skill.id==="clinical")))return "clinical";
+    return wantsDeep(req)?"deep":"chat";
+  };
+  A.sendToAgent=function(req){
+    if(!cloudAvailable()||!window.Server.beginStudy)return sendInternal(req);
+    req=req||{};
+    var category=A.category(req);
+    return window.Server.beginStudy(category,Math.min(4,(req.attachments||[]).length),req.signal).then(function(r){
+      if(!r.ok){var err=Error(r.code||"unavailable");err.code=r.code;err.aborted=r.code==="aborted";if(r.retryAt)err.detail=(req.lang==="ar"?"أعد المحاولة بعد ":"Try again after ")+new Date(r.retryAt*1000).toLocaleString();throw err;}
+      return Promise.resolve().then(function(){return sendInternal(req);}).finally(function(){return window.Server.endStudy();});
     });
   };
 
