@@ -222,7 +222,67 @@
     if (req.search === false) return false;
     if (req.search === true) return true;
     if (req.skill && req.skill.id === "research") return true;
-    return /(ابحث|أحدث|احدث|آخر|اخر|النهاردة|اليوم|2025|2026|إحصاء|احصاء|دراسة|سعر|متى|فين)/.test(text || "");
+    // ملفاته المرفوعة بتتغطى في المهارات التانية، فالبحث بيتفعّل بس لما السؤال
+    // بيطلب حاجة من برّه أو حاجة حديثة أو سعر أو رقم محتاج مصدر.
+    return /(ابحث|أحدث|احدث|آخر|اخر|النهاردة|اليوم|2024|2025|2026|إحصاء|احصاء|دراسة|سعر|متى|فين|latest|current|today|news|recent|price|cost|who is|when did|guideline)/i.test(text || "");
+  }
+
+  /* ---------- طبقة البحث على الويب ---------- */
+  function searchRules(lang, hasResults) {
+    if (lang === "en") {
+      return hasResults
+        ? "Web results were retrieved just now and are listed above. Use them, and only them, for anything outside the student's own files.\n" +
+          "- Anything that comes from the web must be traceable to one of those entries.\n" +
+          "- Do not add any link that is not in that list.\n" +
+          "- If they do not answer part of the question, say plainly that you could not find a source for it instead of answering from memory."
+        : "The web search returned nothing usable. Tell the student plainly that you could not find a source for the parts that need outside or current information, and do not present those parts as fact.";
+    }
+    return hasResults
+      ? "فيه نتايج بحث على الويب فوق، استخدمها هي بس في أي معلومة من برّه ملفات الطالب.\n" +
+        "- أي حاجة من الويب لازم تكون راجعة لواحد من النتايج دي.\n" +
+        "- متضيفش أي لينك مش موجود في القائمة دي.\n" +
+        "- لو النتايج مش بتجاوب على جزء من السؤال، قول بصراحة إنك مالقيتش مصدر ليه بدل ما تجاوب من الذاكرة."
+      : "البحث على الويب رجع من غير نتايج مفيدة. قول للطالب بصراحة إنك مالقيتش مصدر للجزء اللي محتاج معلومة من برّه، ومتقدمهوش كحقيقة.";
+  }
+
+  function searchBlock(results, lang) {
+    if (!results || !results.length) return "";
+    var head = lang === "en"
+      ? "Web results retrieved just now (numbered, with their links):"
+      : "نتايج بحث على الويب اتجابت دلوقتي (مرقّمة، بلينكاتها):";
+    var lines = results.map(function (r, i) {
+      return "[" + (i + 1) + "] " + r.title + " — " + r.site + " — " + r.url + "\n    " + (r.snippet || "");
+    });
+    return head + "\n" + lines.join("\n");
+  }
+
+  function webSources(results) {
+    return (results || []).map(function (r) {
+      return { title: r.title, url: r.url, site: r.site };
+    });
+  }
+
+  function gatherSearch(req, question, lang) {
+    if (!window.WebSearch) return Promise.resolve({ results: [], queries: [], attempted: false });
+    var hasModelKey = Object.keys(req.keys || {}).some(function (k) {
+      return k !== "search" && String((req.keys || {})[k] || "").trim();
+    });
+    if (!hasModelKey) return Promise.resolve({ results: [], queries: [], attempted: false });
+    var queries = window.WebSearch.buildQueries(question);
+    if (!queries.length) return Promise.resolve({ results: [], queries: [], attempted: false });
+    return window.WebSearch.run({ queries: queries, keys: req.keys })
+      .then(function (r) {
+        return { results: r.results || [], queries: r.queries || queries, attempted: true };
+      })
+      .catch(function () {
+        return { results: [], queries: queries, attempted: true };
+      });
+  }
+
+  function searchStepText(sr, lang) {
+    var qs = (sr.queries || []).join(" · ");
+    if (sr.results && sr.results.length) return qs;
+    return qs + (lang === "en" ? " — no usable results" : " — مفيش نتايج مفيدة");
   }
 
   function sourcesBlock(sources, lang) {
@@ -230,9 +290,15 @@
     var seen = {};
     var lines = [];
     sources.forEach(function (s) {
-      if (!s || !s.uri || seen[s.uri]) return;
-      seen[s.uri] = 1;
-      if (lines.length < 6) lines.push((lines.length + 1) + ". [" + (s.title || s.uri) + "](" + s.uri + ")");
+      if (!s) return;
+      var url = s.url || s.uri;
+      if (!url || seen[url]) return;
+      seen[url] = 1;
+      if (lines.length >= 6) return;
+      var site = s.site || "";
+      var title = String(s.title || "").replace(/[\[\]]/g, "").trim();
+      var label = title && site ? title + " — " + site : (title || site || url);
+      lines.push((lines.length + 1) + ". [" + label + "](" + url + ")");
     });
     if (!lines.length) return "";
     return "\n\n" + (lang === "en" ? "**Sources**" : "**المصادر**") + "\n" + lines.join("\n");
@@ -309,6 +375,8 @@
     var draftText = "";
     var planText = "";
     var sources = [];
+    var steps = [];
+    function step(st) { steps.push(st); if (req.onStep) req.onStep(st); }
     var useSearch = wantsSearch(req, q) && !!(req.keys && (req.keys.gemini || "").trim());
 
     return runOnce({
@@ -318,10 +386,16 @@
     })
       .then(function (plan) {
         planText = plan.text;
-        if (req.onStep) req.onStep({ kind: "plan", text: planText });
-        var planned = draftSystem + "\n\n" +
-          (lang === "en" ? "Plan to follow:\n" : "خطة العمل اللي لازم تنفذها:\n") + plan.text;
-        return runOnce({
+        step({ kind: "plan", text: planText });
+        return gatherSearch(req, q, lang).then(function (sr) {
+          if (sr.attempted) step({ kind: "search", text: searchStepText(sr, lang) });
+          if (sr.attempted) {
+            sources = sources.concat(webSources(sr.results));
+            draftSystem += "\n\n" + searchBlock(sr.results, lang) + "\n\n" + searchRules(lang, sr.results.length > 0);
+          }
+          var planned = draftSystem + "\n\n" +
+            (lang === "en" ? "Plan to follow:\n" : "خطة العمل اللي لازم تنفذها:\n") + plan.text;
+          return runOnce({
           text: q, messages: messages, images: images,
           system: planned,
           temperature: req.temperature, maxTokens: req.maxTokens,
@@ -329,11 +403,12 @@
           search: useSearch,
           onDelta: req.onDelta
         });
+        });
       })
       .then(function (draft) {
         draftText = draft.text;
-        sources = draft.sources;
-        if (req.onStep) req.onStep({ kind: "draft", text: draftText });
+        sources = sources.concat(draft.sources || []);
+        step({ kind: "draft", text: draftText });
         if (!draftText) return null;
         var vq = (lang === "en" ? "Question:\n" : "السؤال:\n") + q +
           "\n\n" + (lang === "en" ? "Draft answer:\n" : "المسودة:\n") + draftText;
@@ -353,14 +428,14 @@
         if (!finalText) throw new Error("empty");
         if (req.onReset) req.onReset();
         if (req.onDelta) req.onDelta(finalText);
-        return { text: finalText + sourcesBlock(sources, lang), sources: sources, deep: true, reasoning: { plan: planText, draft: draftText, ms: Date.now() - startedAt } };
+        return { text: finalText + (req.showSources === false ? "" : sourcesBlock(sources, lang)), sources: sources, deep: true, reasoning: { plan: planText, draft: draftText, steps: steps, ms: Date.now() - startedAt } };
       })
       .catch(function (err) {
         if (err && err.aborted) throw err;
         if (draftText) {
           if (req.onReset) req.onReset();
           if (req.onDelta) req.onDelta(draftText);
-          return { text: draftText + sourcesBlock(sources, lang), sources: sources, deep: true, reasoning: { plan: planText, draft: draftText, ms: Date.now() - startedAt } };
+          return { text: draftText + (req.showSources === false ? "" : sourcesBlock(sources, lang)), sources: sources, deep: true, reasoning: { plan: planText, draft: draftText, steps: steps, ms: Date.now() - startedAt } };
         }
         throw err;
       });
@@ -397,30 +472,45 @@
 
     var acc = "";
     var src = [];
-    return window.Router.run({
-      text: classifyText,
-      messages: messages,
-      images: images,
-      system: buildSystem(req),
-      temperature: req.temperature,
-      maxTokens: req.maxTokens,
-      keys: req.keys || {},
-      signal: req.signal,
-      search: wantsSearch(req, classifyText) && !!(req.keys && (req.keys.gemini || "").trim()),
-      onSources: function (list) {
-        src = src.concat(list);
-        if (req.onSources) req.onSources(list);
-      },
-      onDelta: function (d) {
-        acc += d;
-        if (req.onDelta) req.onDelta(d);
-      },
-      onReset: function () {
-        acc = "";
-        if (req.onReset) req.onReset();
+    var singleLang = req.lang === "en" ? "en" : "ar";
+    var wantsWeb = wantsSearch(req, classifyText);
+    return gatherSearch(req, classifyText, singleLang).then(function (sr) {
+      if (sr.attempted && req.onStep) req.onStep({ kind: "search", text: searchStepText(sr, singleLang) });
+      var system = buildSystem(req);
+      if (sr.attempted) {
+        src = src.concat(webSources(sr.results));
+        system += "\n\n" + searchBlock(sr.results, singleLang) + "\n\n" + searchRules(singleLang, sr.results.length > 0);
       }
-    }).then(function (r) {
-      return { text: acc + sourcesBlock(src, req.lang === "en" ? "en" : "ar"), tier: (r && r.tier) || null, deep: false };
+      return window.Router.run({
+        text: classifyText,
+        messages: messages,
+        images: images,
+        system: system,
+        temperature: req.temperature,
+        maxTokens: req.maxTokens,
+        keys: req.keys || {},
+        signal: req.signal,
+        search: wantsWeb && !!(req.keys && (req.keys.gemini || "").trim()),
+        onSources: function (list) {
+          src = src.concat(list);
+          if (req.onSources) req.onSources(list);
+        },
+        onDelta: function (d) {
+          acc += d;
+          if (req.onDelta) req.onDelta(d);
+        },
+        onReset: function () {
+          acc = "";
+          if (req.onReset) req.onReset();
+        }
+      }).then(function (r) {
+        return {
+          text: acc + (req.showSources === false ? "" : sourcesBlock(src, singleLang)),
+          sources: src,
+          tier: (r && r.tier) || null,
+          deep: false
+        };
+      });
     });
   };
 
