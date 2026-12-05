@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="auto">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<title>Verity</title>
+<meta name="description" content="Verity: a quiet chat workspace for studying. Chats, attachments, skills; keys stay in this browser." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233f5d55'/%3E%3Cpath d='M9 12h14M9 17h9M9 22h12' stroke='%23fff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="assets/fonts.css" />
+<link rel="stylesheet" href="assets/styles.css" />
+</head>
+<body>
+<div class="app">
+
+  <!-- ===== Sidebar ===== -->
+  <aside class="sidebar" id="sidebar" aria-label="Chats">
+    <div class="sidebar__top">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg>
+        </span>
+        <span class="brand__name" id="brandName">Verity</span>
+      </div>
+      <button class="icon-btn sidebar__close" id="sidebarClose" type="button" aria-label="Close" data-i18n-aria="close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <button class="new-chat" id="newChatBtn" type="button">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      <span data-i18n="newChat">New chat</span>
+    </button>
+
+    <div class="sidebar__label" data-i18n="history">Chats</div>
+    <nav class="chat-list" id="chatList" aria-label="Chat list"></nav>
+
+    <div class="sidebar__foot">
+      <button class="foot-btn" id="skillsBtn" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H19v3H6.5"/></svg>
+        <span data-i18n="skills">Skills</span>
+      </button>
+      <button class="foot-btn" id="memoryBtn" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4v1a3 3 0 0 0 0 6v1a4 4 0 0 0 8 0V7a4 4 0 0 0-4-4z"/><path d="M12 3v18"/></svg>
+        <span data-i18n="memory">Memory</span>
+      </button>
+      <button class="foot-btn" id="settingsBtn" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+        <span data-i18n="settings">Settings</span>
+      </button>
+      <a class="foot-btn" href="about.html">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r="0.9" fill="currentColor" stroke="none"/></svg>
+        <span>About</span>
+      </a>
+    </div>
+  </aside>
+
+  <div class="scrim" id="scrim" hidden></div>
+
+  <!-- ===== Main area ===== -->
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn topbar__menu" id="menuBtn" type="button" aria-label="Menu" data-i18n-aria="menu">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+
+      <div class="status-chip" id="statusChip" role="status" aria-live="polite">
+        <span class="status-chip__dot" id="statusDot" data-state="empty"></span>
+        <span class="status-chip__text" id="statusText">Ready</span>
+      </div>
+      <span class="budget-chip" id="budgetChip" hidden></span>
+
+      <div class="topbar__spacer"></div>
+
+      <button class="icon-btn" id="voiceBtn" type="button" aria-pressed="false" aria-label="Read replies aloud" data-i18n-aria="readAloud">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3L12 5v14L7 14.5H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/><path d="M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
+      </button>
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle dark mode" data-i18n-aria="theme">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+      <button class="icon-btn" id="settingsBtn2" type="button" aria-label="Settings" data-i18n-aria="settings">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+      </button>
+    </header>
+
+    <section class="chat" id="chat">
+      <div class="chat__inner" id="messages" aria-live="polite" aria-relevant="additions text"></div>
+
+      <div class="empty" id="empty">
+        <div class="empty__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg>
+        </div>
+        <p class="empty__brand" id="emptyBrand">Verity</p>
+        <h1 class="empty__title" data-i18n="emptyTitle">Start a chat</h1>
+        <p class="empty__sub" data-i18n="emptySub">Upload a lecture or slide photos, then pick a skill to study with.</p>
+        <div class="empty__skills" id="emptySkills"></div>
+      </div>
+    </section>
+
+    <div class="composer-wrap">
+      <div class="popover" id="skillPicker" hidden></div>
+
+      <form class="composer" id="composerForm" autocomplete="off">
+        <label class="sr-only" for="input" data-i18n="inputLabel">Your message</label>
+
+        <div class="attach-strip" id="attachStrip" hidden></div>
+
+        <textarea id="input" class="composer__input" rows="1" placeholder="Write a message…" data-i18n-ph="placeholder"></textarea>
+
+        <div class="composer__bar">
+          <div class="composer__left">
+            <button class="icon-btn" id="imageBtn" type="button" aria-label="Attach an image" title="Attach an image">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4.5 17l4.6-4.3a1.5 1.5 0 0 1 2 0l3 2.8M14 15l2-1.8a1.5 1.5 0 0 1 2 0l2 1.8"/></svg>
+            </button>
+            <button class="icon-btn" id="attachBtn" type="button" aria-label="Attach a file" data-i18n-aria="attach" title="Attach a file">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5l-7.6 7.6a4.5 4.5 0 0 1-6.4-6.4l7.7-7.7a3 3 0 0 1 4.3 4.3l-7.6 7.6a1.5 1.5 0 0 1-2.2-2.2l7-7"/></svg>
+            </button>
+            <button class="skill-btn" id="skillBtn" type="button" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H19v3H6.5"/></svg>
+              <span id="skillBtnText" data-i18n="skillsPicker">Skill</span>
+              <span class="skill-btn__active" id="skillActive" hidden></span>
+            </button>
+            <button class="skill-btn" id="deepBtn" type="button" aria-pressed="false" title="Deeper thinking: plan, draft, review — takes longer" data-i18n-title="deepHint">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v2.5M12 18.5V21M4.2 4.2l1.8 1.8M18 18l1.8 1.8M3 12h2.5M18.5 12H21M4.2 19.8L6 18M18 6l1.8-1.8"/><circle cx="12" cy="12" r="3.4"/></svg>
+              <span data-i18n="deepMode">Deep think</span>
+            </button>
+          </div>
+
+          <div class="tools" id="tools" role="group" aria-label="Quick tools"></div>
+
+          <div class="composer__right">
+            <button class="icon-btn stop-btn" id="stopBtn" type="button" hidden aria-label="Stop" data-i18n-aria="stop">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
+            <button class="send-btn" id="sendBtn" type="submit" aria-label="Send" data-i18n-aria="send">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+          </div>
+        </div>
+      </form>
+      <p class="composer__hint" id="hint"></p>
+    </div>
+  </main>
+</div>
+
+<input type="file" id="fileInput" multiple hidden accept=".pdf,.docx,.txt,.md,.csv,image/*" />
+<input type="file" id="imageInput" hidden accept="image/*" />
+
+<div class="sel-menu" id="selMenu" hidden>
+  <button class="sel-menu__btn" id="selCopy" type="button">
+    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 6.5V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h1.5"/></svg>
+    <span>Copy</span>
+  </button>
+</div>
+
+<!-- ===== Settings ===== -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal__scrim" data-close-settings></div>
+  <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal__head">
+      <h2 id="settingsTitle" data-i18n="settings">Settings</h2>
+      <button class="icon-btn" type="button" data-close-settings aria-label="Close" data-i18n-aria="close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <div class="modal__body">
+      <section class="field">
+        <div class="field__label">Telegram</div>
+        <p class="field__help">Connect your number so Verity can answer you in Telegram too. The link turns on once the server is connected.</p>
+        <div class="tg-row">
+          <input id="tgPhone2" class="input" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="+20 100 123 4567" aria-label="Phone number with country code" />
+          <button class="btn btn--ghost tg-row__btn" id="tgConnect2" type="button">Connect</button>
+        </div>
+        <p class="field__note" id="tgNote2" role="status" hidden></p>
+      </section>
+
+      <section class="field">
+        <div class="field__label" data-i18n="keysTitle">Keys</div>
+        <p class="field__help" data-i18n="keysHelp">Paste any key into any slot; the app files it in the right place. The first key is the primary one and the rest are optional — it uses whatever is available.</p>
+        <div class="key-list" id="keyList"></div>
+        <p class="field__warn" data-i18n="keyWarn">Keys are stored in this browser only (localStorage) and never sent anywhere except the key owner's own service.</p>
+        <div class="privacy-note">
+          <strong data-i18n="privacyTitle">Everything stays on this device</strong>
+          <p data-i18n="privacyBody">Chats, memory and keys are stored in this browser only. No server sees them. The only thing that leaves is the request you send, and it goes to the owner of the key you pasted.</p>
+        </div>
+      </section>
+
+      <details class="adv">
+        <summary data-i18n="advanced">Advanced</summary>
+        <div class="adv__grid">
+          <label class="field field--mini">
+            <span class="field__label" data-i18n="temperature">Temperature</span>
+            <input id="tempInput" class="input" type="number" min="0" max="2" step="0.1" dir="ltr" />
+          </label>
+          <label class="field field--mini">
+            <span class="field__label" data-i18n="maxTokens">Max output tokens</span>
+            <input id="maxTokensInput" class="input" type="number" min="128" max="65536" step="128" dir="ltr" />
+          </label>
+          <label class="field field--mini">
+            <span class="field__label" data-i18n="brand">Agent name shown in the UI</span>
+            <input id="brandInput" class="input" type="text" maxlength="24" />
+          </label>
+        </div>
+        <label class="field field--mini">
+          <span class="field__label" data-i18n="persona">Extra instructions for the model (optional)</span>
+          <textarea id="personaInput" class="input input--area" rows="3" placeholder="For example: keep answers short and explain in clinical terms."></textarea>
+        </label>
+      </details>
+
+      <p class="modal__status" id="settingsStatus" role="status"></p>
+      <div class="modal__actions">
+        <button class="btn btn--ghost" id="testBtn" type="button" data-i18n="test">Test keys</button>
+        <button class="btn btn--primary" id="saveBtn" type="button" data-i18n="save">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Skills ===== -->
+<div class="modal" id="skillsModal" hidden>
+  <div class="modal__scrim" data-close-skills></div>
+  <div class="modal__panel modal__panel--wide" role="dialog" aria-modal="true" aria-labelledby="skillsTitle">
+    <div class="modal__head">
+      <h2 id="skillsTitle" data-i18n="skills">Skills</h2>
+      <button class="icon-btn" type="button" data-close-skills aria-label="Close" data-i18n-aria="close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal__body">
+      <p class="field__help" data-i18n="skillsHelp">Skills are ready-made instructions injected into the request. Edit any of them; changes stay on your device.</p>
+      <div id="skillsEditor"></div>
+      <p class="modal__status" id="skillsStatus" role="status"></p>
+      <div class="modal__actions">
+        <button class="btn btn--ghost" id="skillsReset" type="button" data-i18n="resetDefaults">Reset defaults</button>
+        <button class="btn btn--primary" id="skillsSave" type="button" data-i18n="save">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ===== Memory ===== -->
+<div class="modal" id="memoryModal" hidden>
+  <div class="modal__scrim" data-close-memory></div>
+  <div class="modal__panel" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
+    <div class="modal__head">
+      <h2 id="memoryTitle" data-i18n="memory">Memory</h2>
+      <button class="icon-btn" type="button" data-close-memory aria-label="Close" data-i18n-aria="close">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal__body">
+      <p class="field__help" data-i18n="memoryHelp">Everything saved here is added to every new conversation. Edit or delete it anytime. You can also just say "save this" or "remember that …" in the chat.</p>
+      <div class="memory-list" id="memoryList"></div>
+      <div class="memory-add">
+        <input id="memoryInput" class="input" type="text" maxlength="400" placeholder="Something you want remembered…" data-i18n-ph="memoryPlaceholder" />
+        <button class="btn btn--ghost" id="memoryAdd" type="button" data-i18n="add">Add</button>
+      </div>
+      <p class="modal__status" id="memoryStatus" role="status"></p>
+      <div class="modal__actions">
+        <button class="btn btn--ghost" id="memoryClear" type="button" data-i18n="clearAll">Clear all</button>
+        <button class="btn btn--primary" id="memorySave" type="button" data-i18n="save">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="welcome" id="welcome" hidden>
+  <div class="welcome__inner">
+    <div class="welcome__mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg>
+    </div>
+    <h1 class="welcome__title">Welcome to Verity</h1>
+    <p class="welcome__sub">A quiet place to study from your own files.</p>
+    <button class="btn btn--primary welcome__btn" id="welcomeBtn" type="button">Continue</button>
+  </div>
+</div>
+
+<div class="onboard" id="onboard" hidden>
+  <div class="onboard__inner">
+    <div class="onboard__mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg>
+    </div>
+    <h1 class="onboard__title">Connect Telegram</h1>
+    <p class="onboard__sub">Talk to Verity from Telegram. You can also do this later from Settings.</p>
+
+    <div class="onboard__card">
+      <label class="onboard__field" for="tgPhone">
+        <span class="onboard__label">Phone number</span>
+        <input id="tgPhone" class="input onboard__input" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="+20 100 123 4567" />
+      </label>
+      <button class="btn btn--primary onboard__connect" id="tgConnect" type="button">Connect Telegram</button>
+      <p class="onboard__note" id="tgNote" role="status" hidden></p>
+    </div>
+
+    <button class="btn btn--ghost onboard__later" id="onboardLater" type="button">Later</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" hidden></div>
+
+<noscript>
+  <p style="padding:24px;font-family:sans-serif">This page needs JavaScript enabled in your browser.</p>
+</noscript>
+
+<script src="assets/vendor/pdf.min.js"></script>
+<script src="assets/files.js"></script>
+<script src="assets/skills.js"></script>
+<script src="assets/providers.js"></script>
+<script src="assets/router.js"></script>
+<script src="assets/server.js"></script>
+<script src="assets/agent.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
