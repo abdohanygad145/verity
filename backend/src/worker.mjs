@@ -181,7 +181,13 @@ function modelPayload(b,guest){
 function providers(env,tier,vision,avoid){
  return orderedModels(env,tier,vision,avoid).map(p=>({...p,day:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_DAILY_CALLS"],p.id==="sambanova"?20:p.id==="groq"?1000:p.id==="gemini"?60:p.id==="cloudflare"?40:30,1,p.id==="sambanova"?20:p.id==="openrouter"?50:p.id==="groq"?1000:10000),rpm:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_RPM"],5,1,p.id==="sambanova"?20:p.id==="groq"?30:60)}));
 }
-async function callProvider(p,payload){
+async function callProvider(p,payload,env){
+ if(p.id==="cloudflare"&&p.binding&&env&&env.AI){
+  const aiMessages=[{role:"system",content:payload.systemInstruction.parts[0].text},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(x=>x.text||"").join("\n")}))];
+  const r=await env.AI.run(p.model,{messages:aiMessages,temperature:payload.generationConfig.temperature,max_tokens:Math.min(4096,payload.generationConfig.maxOutputTokens)});
+  const text=typeof r?.response==="string"?r.response:typeof r?.choices?.[0]?.message?.content==="string"?r.choices[0].message.content:"";
+  return {ok:!!text.trim()&&text.length<=100000,status:text.trim()?200:422,text:text.trim()};
+ }
  let endpoint,body,headers={"Content-Type":"application/json"};
  if(p.id==="gemini"){endpoint="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(p.model)+":generateContent";headers["x-goog-api-key"]=p.key;body=payload;}
  else{
@@ -248,7 +254,7 @@ async function model(req,env,u){
    try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,5000));}
    catch(e){if(e.status===429){globalFull=true;retryAt=e.details?.retryAt||((Math.floor(t/86400)+1)*86400);break;}throw e;}
    attempted=true;upstreamAttempts++;
-   let result;const started=Date.now();try{result=await callProvider(provider,payload);}catch(_){await recordHealth(env.DB,provider,0,Date.now()-started,now()).catch(()=>{});retryAt=Math.min(retryAt,t+60);continue;}
+   let result;const started=Date.now();try{result=await callProvider(provider,payload,env);}catch(_){await recordHealth(env.DB,provider,0,Date.now()-started,now()).catch(()=>{});retryAt=Math.min(retryAt,t+60);continue;}
    await recordHealth(env.DB,provider,result.ok?200:result.status,Date.now()-started,now()).catch(()=>{});
    if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[]});
    // Do not bypass a refusal or content policy by switching providers.
@@ -448,7 +454,8 @@ async function route(req,env){
    const local=p==="/local"||p==="/local/"||p==="/local.html"||p.startsWith("/assets/local/");
    if(local&&env.LOCAL_AI_ENABLED!=="true")fail(404,"not_found");
    const hybrid=env.LOCAL_AI_ENABLED==="true"&&!!identity&&(p==="/"||p==="/index.html"||p==="/index");
-   const asset=await env.ASSETS.fetch(req);
+   const mapped=p==="/"?"/index.html":p==="/login"?"/login.html":p==="/offline"?"/offline.html":p==="/dashboard"?"/dashboard.html":p==="/ocr"?"/ocr.html":p==="/study-export"?"/study-export.html":null;
+   const asset=await env.ASSETS.fetch(mapped?new Request(new URL(mapped,url),req):req);
    if(identity&&/text\/html/i.test(asset.headers.get("Content-Type")||"")){
      const scope=await hash("verity-local:"+identity.id);
      return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true,ocr,local,hybrid);

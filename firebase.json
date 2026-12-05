@@ -1,0 +1,15 @@
+{
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Verity Study",
+        "supportEmail": "abdohany410medicine@gmail.com",
+        "authorizedRedirectUris": [
+          "https://verity-beta.verity-study.workers.dev/auth/callback",
+          "https://verity-study-app-2026.firebaseapp.com/__/auth/handler"
+        ]
+      }
+    }
+  }
+}

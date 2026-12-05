@@ -12,7 +12,8 @@ export function models(env){
  // Hosted NVIDIA trial endpoints are for development. Public routing stays off until separately authorized.
  if(env.NVIDIA_PUBLIC_USE_CONFIRMED==="true")add("nvidia",env.NVIDIA_API_KEY,env.NVIDIA_MODELS,s=>["nvidia/nemotron-3-super-120b-a12b","nvidia/nemotron-3-nano-30b-a3b","nvidia/nemotron-3-ultra-550b-a55b","google/gemma-4-31b-it","deepseek-ai/deepseek-v4-flash","openai/gpt-oss-120b"].includes(s));
  add("openrouter",env.OPENROUTER_API_KEY,[env.OPENROUTER_MODEL,env.OPENROUTER_MODELS].filter(Boolean).join(","),s=>/^[\w.-]+\/[\w.-]+:free$/.test(s));
- if(/^[a-f0-9]{32}$/i.test(env.CF_AI_ACCOUNT_ID||""))add("cloudflare",env.CF_AI_API_TOKEN,[env.CF_AI_MODEL,env.CF_AI_MODEL_DEEP,env.CF_AI_MODELS].filter(Boolean).join(","),s=>["@cf/google/gemma-4-26b-a4b-it","@cf/zai-org/glm-4.7-flash","@cf/nvidia/nemotron-3-120b-a12b","@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast"].includes(s),{account:env.CF_AI_ACCOUNT_ID});
+ if(env.AI)add("cloudflare","binding",[env.CF_AI_MODEL,env.CF_AI_MODEL_DEEP,env.CF_AI_MODELS].filter(Boolean).join(","),s=>["@cf/google/gemma-4-26b-a4b-it","@cf/zai-org/glm-4.7-flash","@cf/nvidia/nemotron-3-120b-a12b","@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast"].includes(s),{binding:true});
+ else if(/^[a-f0-9]{32}$/i.test(env.CF_AI_ACCOUNT_ID||""))add("cloudflare",env.CF_AI_API_TOKEN,[env.CF_AI_MODEL,env.CF_AI_MODEL_DEEP,env.CF_AI_MODELS].filter(Boolean).join(","),s=>["@cf/google/gemma-4-26b-a4b-it","@cf/zai-org/glm-4.7-flash","@cf/nvidia/nemotron-3-120b-a12b","@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast"].includes(s),{account:env.CF_AI_ACCOUNT_ID});
  return out;
 }
 export function orderedModels(env,tier,vision,avoid){
