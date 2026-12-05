@@ -6,6 +6,7 @@
 (function () {
   "use strict";
 
+  var localStorage=window.VerityStorage?window.VerityStorage.store:window.localStorage;
   var P = window.Providers;
   var R = window.Router;
   var F = window.Files;
@@ -1107,6 +1108,7 @@
       del.addEventListener("click", function (ev) {
         ev.stopPropagation();
         if (!window.confirm(t("confirmDelete"))) return;
+        if(window.VerityStorage&&window.VerityStorage.hosted&&F.removeFullText)chat.messages.forEach(function(m){(m.attachments||[]).forEach(function(a){F.removeFullText(a.id);});});
         state.chats = state.chats.filter(function (c) { return c.id !== chat.id; });
         if (state.activeId === chat.id) state.activeId = null;
         saveChats();
@@ -1719,6 +1721,7 @@
       rm.setAttribute("aria-label", t("removeFile"));
       rm.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
       rm.addEventListener("click", function () {
+        if(window.VerityStorage&&window.VerityStorage.hosted&&F.removeFullText)F.removeFullText(att.id);
         state.attachments = state.attachments.filter(function (x) { return x.id !== att.id; });
         renderAttachStrip();
         updateSendState();
@@ -2040,7 +2043,7 @@
     });
     click("cloudLogout",async function(){
       if(!confirm("Sign out? Local chats will remain on this browser."))return;
-      var r=await Server.cloud("/api/logout","POST",{});if(r.ok)location.reload();else say("Sign out failed.");
+      var r=await Server.cloud("/api/logout","POST",{});if(r.ok){if(window.VerityStorage&&window.VerityStorage.hosted)await window.VerityStorage.flush();location.replace("/login.html");}else say("Sign out failed.");
     });
     click("cloudDelete",async function(){
       if(!confirm("Permanently delete this cloud account, its workspace and sessions? Local data remains on this browser."))return;
@@ -2541,6 +2544,7 @@
   function init() {
     el.html.setAttribute("data-theme", state.ui.theme);
     bind();
+    if(window.VerityStorage&&window.VerityStorage.hosted){document.querySelectorAll('a[href="dashboard.html"]').forEach(function(link){link.addEventListener("click",async function(e){e.preventDefault();if(state.streaming)return toast("Finish the current answer first.");if(window.VerityStorage.temporary())return toast("Use an encrypted workspace to retain dashboard history across pages.");flushChats();if(await window.VerityStorage.flush())location.href="dashboard.html";});});}
     Promise.all(hydrationJobs).finally(function(){hydrating=false;updateSendState();});
     if("serviceWorker" in navigator && location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(function(){});
     var practice=new URLSearchParams(location.search).get("practice");
