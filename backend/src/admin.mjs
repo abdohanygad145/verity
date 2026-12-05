@@ -17,7 +17,7 @@ export async function overview(db,t){
 export async function settings(db){const r=await db.prepare("SELECT key,value FROM runtime_settings").all();return Object.fromEntries((r.results||[]).map(x=>[x.key,x.value]));}
 export function validateSetting(key,value){
  const limits={LAUNCH_CHAT_5H:5000,LAUNCH_CHAT_WEEK:50000,LAUNCH_DEEP_5H:5000,LAUNCH_DEEP_WEEK:50000,LAUNCH_CLINICAL_5H:5000,LAUNCH_CLINICAL_WEEK:50000,LAUNCH_EXAM_5H:5000,LAUNCH_EXAM_WEEK:50000,LAUNCH_FILES_5H:5000,LAUNCH_FILES_WEEK:50000,LAUNCH_IMAGES_5H:100,LAUNCH_IMAGES_WEEK:500,GLOBAL_DAILY_CALLS:1000,GLOBAL_CONCURRENT_MODELS:20};
- if(["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE"].includes(key))return ["true","false"].includes(value);
+ if(["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_CEREBRAS","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE"].includes(key))return ["true","false"].includes(value);
  if(!Object.hasOwn(limits,key))return false;
  return /^\d+$/.test(value)&&Number(value)>=1&&Number(value)<=limits[key];
 }
