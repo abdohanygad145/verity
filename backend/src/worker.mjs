@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { acquire, release } from "./limits.mjs";
 import { allUsage, begin, takeStage, finish } from "./launch.mjs";
+import {isOwner,overview,settings,validateSetting,updateSetting,effectiveEnv} from "./admin.mjs";
 
 // Same-origin staging backend. No third-party credentials are returned to clients.
 // Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
@@ -43,7 +44,7 @@ async function body(req,limit=MAX_BODY){
 }
 async function session(req,env){
  const raw=cookie(req,SESSION);if(!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;
- return env.DB.prepare("SELECT user_id AS id, token_hash FROM sessions WHERE token_hash=? AND expires>?").bind(await hash(raw),now()).first();
+ return env.DB.prepare("SELECT user_id AS id, token_hash FROM sessions WHERE token_hash=? AND expires>? AND NOT EXISTS(SELECT 1 FROM blocked_users WHERE blocked_users.user_id=sessions.user_id)").bind(await hash(raw),now()).first();
 }
 function requireUser(u){if(!u)fail(401,"sign_in_required");return u;}
 async function ipId(req,env){
@@ -262,6 +263,47 @@ async function search(req,env,u){
  const results=(Array.isArray(j.organic)?j.organic:[]).slice(0,8).filter(x=>x&&typeof x.link==="string"&&x.link.startsWith("https://")).map(x=>({title:String(x.title||"").slice(0,200),link:x.link.slice(0,2000),snippet:String(x.snippet||"").slice(0,900),date:String(x.date||"").slice(0,100)}));
  return json({organic:results});
 }
+async function memoryRoute(req,env,u){
+ requireUser(u);
+ if(req.method==="GET"){
+  const row=await env.DB.prepare("SELECT revision,key_version,iv,ciphertext FROM personal_memory WHERE user_id=?").bind(u.id).first();
+  return json(row?{revision:row.revision,memory:await openWorkspace(env,"memory:"+u.id,row)}:{revision:0,memory:[]});
+ }
+ sameOrigin(req,env);
+ if(req.method==="DELETE"){await env.DB.prepare("DELETE FROM personal_memory WHERE user_id=?").bind(u.id).run();return json({ok:true});}
+ if(req.method!=="PUT")fail(405,"method_not_allowed");
+ await reserve(env,"memory-sync",u.id,50);
+ const b=await body(req,140000);
+ if(!Number.isInteger(b.revision)||b.revision<0||b.revision>1e9||!Array.isArray(b.memory)||b.memory.length>300)fail(400,"bad_memory");
+ const clean=b.memory.map(f=>{
+  if(!f||typeof f.id!=="string"||!/^[A-Za-z0-9_-]{1,80}$/.test(f.id)||typeof f.text!=="string"||f.text.length>400||!f.text.trim()||/(?:password|api.key|private.key|كلمة السر|كلمة المرور|رقم قومي)/i.test(f.text))fail(400,"bad_memory");
+  return {id:f.id,text:f.text,ts:Number.isFinite(f.ts)?Math.max(0,Math.min(f.ts,Date.now())):Date.now(),kind:f.kind==="preference"?"preference":"fact",slot:["language","detail","style"].includes(f.slot)?f.slot:null};
+ });
+ const n=b.revision+1,z=await seal(env,"memory:"+u.id,n,clean);
+ const row=b.revision===0?await env.DB.prepare("INSERT INTO personal_memory(user_id,revision,key_version,iv,ciphertext,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING RETURNING revision").bind(u.id,n,z.version,z.iv,z.ciphertext,now()).first():await env.DB.prepare("UPDATE personal_memory SET revision=?,key_version=?,iv=?,ciphertext=?,updated=? WHERE user_id=? AND revision=? RETURNING revision").bind(n,z.version,z.iv,z.ciphertext,now(),u.id,b.revision).first();
+ if(!row)fail(409,"revision_conflict");return json({ok:true,revision:n});
+}
+async function adminRoute(req,env,u,p){
+ if(!isOwner(u,env))fail(404,"not_found");
+ if(p==="/api/admin/overview"&&req.method==="GET"){
+  const overrides=await settings(env.DB),data=await overview(env.DB,now());
+  const e=effectiveEnv(env,overrides);
+  return json({...data,overrides,paused:e.PAUSED==="true",configuredProviders:providers(e,"balanced",false).map(x=>({id:x.id,model:x.model})),globalDaily:Number(e.GLOBAL_DAILY_CALLS||150),globalConcurrent:Number(e.GLOBAL_CONCURRENT_MODELS||6)});
+ }
+ sameOrigin(req,env);await reserve(env,"admin-write",u.id,30,60);
+ const b=await body(req,2048);
+ if(p==="/api/admin/settings"&&req.method==="POST"){
+  if(typeof b.key!=="string"||typeof b.value!=="string"||!validateSetting(b.key,b.value))fail(400,"bad_setting");
+  await updateSetting(env.DB,b.key,b.value,now());return json({ok:true});
+ }
+ if(p==="/api/admin/block"&&req.method==="POST"){
+  if(typeof b.userId!=="string"||!/^(firebase|google):[A-Za-z0-9_-]{1,128}$/.test(b.userId)||b.userId===u.id||typeof b.block!=="boolean")fail(400,"bad_account");
+  if(b.block)await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO blocked_users(user_id,created) VALUES(?,?)").bind(b.userId,now()),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(b.userId)]);
+  else await env.DB.prepare("DELETE FROM blocked_users WHERE user_id=?").bind(b.userId).run();
+  return json({ok:true});
+ }
+ fail(404,"not_found");
+}
 async function route(req,env){
  const url=new URL(req.url),p=url.pathname,m=req.method;
  if(!env.APP_ORIGIN||url.origin!==env.APP_ORIGIN)fail(403,"wrong_origin");
@@ -272,8 +314,9 @@ async function route(req,env){
    if(!["GET","HEAD"].includes(m))fail(405,"method_not_allowed");
    const publicPage=["/login","/login.html","/offline","/offline.html","/sw.js","/manifest.webmanifest"].includes(p)||p.startsWith("/assets/");
    const identity=publicPage?null:await session(req,env);
+   if((p==="/admin"||p==="/admin/"||p==="/admin.html")&&!isOwner(identity,env))fail(404,"not_found");
    if(!publicPage&&!identity)return redirect(env.APP_ORIGIN+"/login.html");
-   const asset=await env.ASSETS.fetch(req);
+   const asset=await env.ASSETS.fetch((p==="/admin"||p==="/admin/")?new Request(env.APP_ORIGIN+"/admin.html",req):req);
    if(identity&&/text\/html/i.test(asset.headers.get("Content-Type")||"")){
      const scope=await hash("verity-local:"+identity.id);
      return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true);
@@ -286,11 +329,14 @@ async function route(req,env){
  const accountScope=u?await hash("verity-local:"+u.id):null;
  if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
  if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
+ if(p.startsWith("/api/admin/"))return adminRoute(req,env,u,p);
+ if(p==="/api/memory")return memoryRoute(req,env,u);
+ if(p==="/api/usage"||p==="/api/study/start"||p==="/api/model"){env=effectiveEnv(env,await settings(env.DB));if(env.PAUSED==="true"&&p!=="/api/usage")fail(503,"service_paused");}
  if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await allUsage(env.DB,u.id,now(),env));}
  if(p==="/api/study/start"&&m==="POST")return startStudy(req,env,u);
  if(p==="/api/study/finish"&&m==="POST")return finishStudy(req,env,u);
  if(p==="/api/logout"&&m==="POST"){sameOrigin(req,env);if(u)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(u.token_hash).run();return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
- if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
+ if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM personal_memory WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/workspace")return workspace(req,env,u);
  if(p==="/api/model"&&m==="POST")return model(req,env,u);
  if(p==="/api/chat"&&m==="POST")fail(410,"use_study_operation");
