@@ -29,8 +29,8 @@
         .map(function (f) {
           return {
             id: f.id || "f" + Date.now() + Math.random().toString(36).slice(2, 7),
-            text: f.text,
-            ts: f.ts || Date.now()
+            text: f.text.slice(0,400),
+            ts: f.ts || Date.now(), kind:f.kind, slot:f.slot
           };
         });
     } catch (e) {
@@ -52,7 +52,7 @@
      ============================================================ */
   function basePrompt(lang) {
     if (lang === "en") {
-      return "You are a study assistant for a second-year medical student in Egypt who studies from his own files and lectures.\n" +
+      return "You are a study assistant for learners. Adapt to the current user and their stated educational level. Never assume their nationality, course, gender or academic year.\n" +
         "Answer in clear, concise Markdown. Put the English term next to the Arabic one when it helps.\n\n" +
         "Accuracy rules (strict):\n" +
         "- Never invent a fact, a dosage, a reference or a page number.\n" +
@@ -84,7 +84,7 @@
     if (persona) parts.push(persona);
 
     var terms=qTerms(lastUserText(o.messages||[]));
-    var memory = (o.memory||[]).filter(function(f){return f&&typeof f.text==="string"&&(terms.some(function(t){return f.text.toLowerCase().includes(t);})||/\b(prefer|study style|learning style|language)\b|بفضل|بفضّل|طريقة مذاكرتي|اشرحلي|بالعامية/i.test(f.text));}).slice(0,12);
+    var memory = window.VerityLearning ? window.VerityLearning.retrieve(o.memory,lastUserText(o.messages||[]),10) : (o.memory||[]).filter(function(f){return f&&typeof f.text==="string"&&(terms.some(function(t){return f.text.toLowerCase().includes(t);})||/\b(prefer|study style|learning style|language)\b|بفضل|بفضّل|طريقة مذاكرتي|اشرحلي|بالعامية/i.test(f.text));}).slice(0,12);
     if (memory.length) {
       var head = lang === "ar"
         ? "حاجات المستخدم طلب منك تفتكرها (استخدمها لو ليها علاقة بالسؤال، ومتخترعش غيرها):"
