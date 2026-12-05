@@ -49,6 +49,7 @@ const plus=btn("classicPlus","icon-btn classic-plus");plus.append(icon("M12 5v14
 const plusPanel=make("div","classic-menu classic-plus-menu");plusPanel.id="classicPlusMenu";
 const attach=move("attachBtn",plusPanel),image=move("imageBtn",plusPanel);label(attach,"Attach file","إرفاق ملف");label(image,"Attach image","إرفاق صورة");
 const imageTool=btn("createImageBtn","tool-btn");imageTool.hidden=true;imageTool.textContent="Create image";plusPanel.append(imageTool);
+const localLink=make("a","tool-btn");localLink.id="localAiLink";localLink.href="local.html";localLink.target="_blank";localLink.rel="noopener noreferrer";localLink.hidden=true;localLink.textContent="Local AI";plusPanel.append(localLink);
 move("tools",plusPanel);wrap.append(plusPanel);form.append(plus);menu(plus,plusPanel);
 const disclaimer=make("p","classic-disclaimer");wrap.append(disclaimer);
 const limit=make("p","classic-limit");limit.hidden=true;limit.setAttribute("role","status");wrap.insertBefore(limit,form);
