@@ -45,12 +45,12 @@
  function getUsage(){return caps&&caps.authenticated?request("","/api/usage","GET").then(function(r){if(r.ok)notify(r.data,serviceRetryAt);return r;}):Promise.resolve({ok:false});}
  function beginStudy(category,files,signal){
    if(activeOperation)return Promise.resolve({ok:false,code:"request_in_progress"});
-   return request("","/api/study/start","POST",{category:category,files:files},signal).then(function(r){if(!r.ok){lastLimit={code:r.code,category:r.category||category,retryAt:r.retryAt};notify(r.usage,r.code==="user_limit"||r.code==="file_limit"?null:r.retryAt);return r;}activeOperation=r.data.token;lastLimit=null;notify(r.data.usage,null);return r;});
+   return request("","/api/study/start","POST",{category:category,files:files},signal).then(function(r){if(!r.ok){if(r.code==="account_changed"||r.code==="sign_in_required")global.location.replace("/login.html");lastLimit={code:r.code,category:r.category||category,retryAt:r.retryAt};notify(r.usage,r.code==="user_limit"||r.code==="file_limit"?null:r.retryAt);return r;}if(typeof r.data.token!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(r.data.token))return {ok:false,code:"bad_operation"};activeOperation=r.data.token;lastLimit=null;notify(r.data.usage,null);return r;});
  }
  function endStudy(){var token=activeOperation;activeOperation=null;return token?request("","/api/study/finish","POST",{token:token},null,10000):Promise.resolve({ok:true});}
  function model(o){
    if(!advanced())return Promise.resolve({ok:false,code:"sign_in_required"});
-   return request("","/api/model","POST",{messages:(o.messages||[]).map(function(m,i){return {role:m.role,content:String(m.content||""),images:i===(o.messages||[]).length-1?(o.images||m.images||[]):[]};}),system:o.system,tier:o.tier,avoidProvider:o.avoidProvider,temperature:o.temperature,maxTokens:o.maxTokens},o.signal,125000).then(function(r){
+   return request("","/api/model","POST",{operation:activeOperation,messages:(o.messages||[]).map(function(m,i){return {role:m.role,content:String(m.content||""),images:i===(o.messages||[]).length-1?(o.images||m.images||[]):[]};}),system:o.system,tier:o.tier,avoidProvider:o.avoidProvider,temperature:o.temperature,maxTokens:o.maxTokens},o.signal,125000).then(function(r){
      if(!r.ok){if(r.code==="account_changed"||r.code==="sign_in_required")global.location.replace("/login.html");notify(r.usage,r.retryAt);return r;}notify(r.data.usage,null);if(typeof r.data.text!=="string"||!r.data.text.trim())return {ok:false,code:"empty"};
      return {ok:true,text:r.data.text,provider:r.data.provider,model:r.data.model};
    });
