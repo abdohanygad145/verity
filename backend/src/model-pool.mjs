@@ -17,7 +17,7 @@ export function models(env){
 }
 export function orderedModels(env,tier,vision,avoid){
  const all=models(env).filter(x=>!vision||x.id==="gemini");
- const pref=tier==="deep"?["groq","gemini","sambanova","cloudflare","cerebras","nvidia","openrouter"]:["gemini","groq","cloudflare","cerebras","nvidia","openrouter"];
+ const pref=tier==="deep"?["groq","gemini","sambanova","cloudflare","cerebras","nvidia","openrouter"]:["gemini","groq","sambanova","cloudflare","cerebras","nvidia","openrouter"];
  function score(x){let n=pref.indexOf(x.id)*10;if(x.id===avoid)n+=100;if(tier==="deep"&&x.model===env.GEMINI_MODEL_DEEP)n-=2;if(tier==="deep"&&x.model===env.CF_AI_MODEL_DEEP)n-=2;if(x.id==="groq"&&x.model==="openai/gpt-oss-20b")n+=tier==="deep"?3:-2;if(x.id==="groq"&&x.model==="qwen/qwen3.8-27b")n+=tier==="deep"?1:0;return n;}
  all.sort((a,b)=>score(a)-score(b));
  // Interleave independent accounts before same-provider alternatives.
