@@ -1,0 +1,2082 @@
+/* ============================================================
+   app.js — واجهة الشات: محادثات، مرفقات، مهارات، صوت، إرسال
+   كل حاجة محلية في المتصفح. مفيش سيرفر، ومفيش أسماء مزوّدين
+   أو موديلات ظاهرة في أي مكان في الواجهة.
+   ============================================================ */
+(function () {
+  "use strict";
+
+  var P = window.Providers;
+  var R = window.Router;
+  var F = window.Files;
+
+  /* ---------- التخزين ---------- */
+  var LS_SETTINGS = "zill.settings.v2";
+  var LS_CHATS = "zill.chats.v1";
+  var LS_UI = "zill.ui.v1";
+  var LS_MEMORY = "zill.memory.v1";
+
+  var DEFAULT_SETTINGS = {
+    keys: (function () {
+      var k = {};
+      Object.keys(P.registry).forEach(function (id) { k[id] = ""; });
+      return k;
+    })(),
+    temperature: 0.7,
+    maxTokens: 4096,
+    brand: "Verity",
+    persona: ""
+  };
+
+  // خانات المفاتيح: تسميات محايدة عن قصد (أرقام بس، مفيش أسماء مزوّدين)
+  var AR_NUM = ["١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
+  var KEY_HINTS = {
+    gemini: {
+      ar: "من Google AI Studio، مجاني. الأساسي: بيفتح قراءة الصور والبحث.",
+      en: "From Google AI Studio, free. Primary: unlocks images and search."
+    },
+    groq: {
+      ar: "من Groq Console، مجاني بحد يومي. سريع للأسئلة القصيرة.",
+      en: "From Groq Console, free with a daily cap. Fast for short questions."
+    },
+    cloudflare: {
+      ar: "من Cloudflare Workers AI، مجاني. الصق ACCOUNT_ID والمفتاح مع بعض.",
+      en: "From Cloudflare Workers AI, free. Paste ACCOUNT_ID and the token together."
+    },
+    zai: {
+      ar: "من Z.ai، فيه طبقة مجانية.",
+      en: "From Z.ai, has a free tier."
+    },
+    nvidia: {
+      ar: "من NVIDIA NIM، مجاني للتجربة.",
+      en: "From NVIDIA NIM, free trial."
+    },
+    grok: {
+      ar: "من xAI، مدفوع برصيد مسبق. اختياري.",
+      en: "From xAI, paid with prepaid credit. Optional."
+    },
+    openrouter: {
+      ar: "من OpenRouter، موديلات مجانية محدودة. آخر اختيار.",
+      en: "From OpenRouter, limited free models. Last resort."
+    }
+  };
+
+  var KEY_SLOTS = Object.keys(P.registry)
+    .map(function (id) { return P.get(id); })
+    .sort(function (a, b) { return (a.keyField || 99) - (b.keyField || 99); })
+    .map(function (p) {
+      var n = p.keyField || 0;
+      return {
+        id: p.id,
+        hint: KEY_HINTS[p.id] || null,
+        label: {
+          ar: "المفتاح " + (AR_NUM[n - 1] || n) + (n === 1 ? " — الأساسي" : ""),
+          en: "Key " + n + (n === 1 ? " — primary" : "")
+        }
+      };
+    });
+
+  var MAX_FILES = 4;
+  var MAX_FILE_BYTES = 20 * 1024 * 1024;
+  var PERSIST_TEXT_CHARS = 8000;
+
+  /* ---------- النصوص ---------- */
+  var I18N = {
+    ar: {
+      dir: "rtl",
+      newChat: "محادثة جديدة",
+      history: "المحادثات",
+      settings: "الإعدادات",
+      skills: "المهارات",
+      emptyTitle: "ابدأ محادثة",
+      emptySub: "ارفع محاضرة أو صور سلايدات، واختار مهارة تذاكر بيها.",
+      placeholder: "اكتب رسالتك…",
+      inputLabel: "رسالتك",
+      send: "إرسال",
+      stop: "إيقاف",
+      close: "إغلاق",
+      menu: "القائمة",
+      theme: "تبديل الوضع الليلي",
+      statusReady: "جاهز",
+      statusThinking: "بيفكر…",
+      statusEmpty: "محتاج مفتاح",
+      memory: "الذاكرة",
+      reasoning: "طريقة التفكير",
+      thoughtFor: "فكر لمدة",
+      thinkingStep: "بيفكر…",
+      reasonPlan: "الخطة",
+      reasonDraft: "المسودة",
+      deepMode: "تفكير عميق",
+      deepHint: "تفكير أعمق: تخطيط، مسودة، مراجعة — بياخد وقت أطول",
+      budgetLeft: "متاح النهاردة: ",
+      memoryHelp: "الحاجات اللي بتتحفظ هنا بتتحقن في كل محادثة جديدة. عدّلها أو امسحها في أي وقت. تقدر كمان تقول «احفظ ده» أو «افتكر إن …» في الشات.",
+      memoryPlaceholder: "اكتب حاجة تحب تفتكرها…",
+      memoryEmpty: "الذاكرة فاضية. أي حاجة تقول عليها «احفظ ده» هتظهر هنا.",
+      memorySaved: "الذاكرة اتحفظت",
+      savedToMemory: "اتحفظت في الذاكرة",
+      factSaved: "اتحفظت في الذاكرة",
+      add: "إضافة",
+      clearAll: "امسح الكل",
+      confirmClear: "تمسح كل الذاكرة؟",
+      memoryCleared: "الذاكرة اتمسحت",
+      privacyTitle: "كل حاجة على الجهاز ده",
+      privacyBody: "المحادثات والذاكرة والمفاتيح كلها محفوظة في المتصفح ده بس، مفيش سيرفر بيعدّي عليه حاجة. الحاجة الوحيدة اللي بتطلع بره هي الطلب نفسه لما تبعته، وبيروح للمزوّد صاحب المفتاح اللي انت حاطه.",
+      keysTitle: "المفاتيح",
+      keysHelp: "حط أي مفتاح عندك في أي خانة، والتطبيق بيحفظه في مكانه الصح لوحده. المفتاح الأول هو الأساسي، والباقي اختياري — التطبيق بيستخدم اللي متاح.",
+      keyWarn: "المفاتيح بتتخزن في المتصفح ده بس (localStorage)، ومش بتبعت لأي حد غير صاحب المفتاح نفسه.",
+      keySaved: "متسجل",
+      keyEmpty: "فاضي",
+      keyMoved: "المفتاح ده اتحفظ في خانته الصح.",
+      advanced: "إعدادات متقدمة",
+      temperature: "الحرارة (temperature)",
+      maxTokens: "أقصى طول للرد",
+      brand: "اسم الأيجنت على الشاشة",
+      persona: "تعليمات إضافية للنموذج (اختياري)",
+      test: "اختبار المفاتيح",
+      save: "حفظ",
+      resetDefaults: "استرجاع الافتراضي",
+      hint: "Enter للإرسال · Shift+Enter لسطر جديد · الملفات بتتقرا على جهازك",
+      noKey: "لسه مفيش مفتاح. افتح الإعدادات وحط مفتاح واحد على الأقل.",
+      noChats: "لسه مفيش محادثات. أول رسالة هتظهر هنا.",
+      copy: "نسخ",
+      copied: "اتنسخ",
+      retry: "حاول تاني",
+      confirmDelete: "تمسح المحادثة دي؟",
+      deleted: "اتمسحت",
+      needText: "اكتب أو الصق النص الأول، بعدين دوس الأداة.",
+      testing: "بختبر…",
+      testOk: "تمام، فيه مفتاح شغّال ✓",
+      testFail: "مفيش مفتاح رد. راجع المفاتيح وجرب تاني.",
+      saved: "اتحفظ",
+      assistant: "المساعد",
+      attach: "إرفاق ملف",
+      attachHint: "PDF أو DOCX أو TXT أو صورة",
+      reading: "بيقرا…",
+      removeFile: "شيل المرفق",
+      fileUnsupported: "نوع الملف ده مش مدعوم. جرّب PDF أو DOCX أو TXT أو صورة.",
+      fileOldDoc: "ملف .doc القديم مش مدعوم. حوّله DOCX أو PDF الأول.",
+      fileBig: "الملف كبير أوي. الحد ٢٠ ميجا.",
+      fileFail: "مش قادر أقرا الملف ده.",
+      tooManyFiles: "أقصى ٤ مرفقات في الرسالة.",
+      pdfScan: "PDF سكان — هيتقرا كصورة",
+      attachments: "المرفقات",
+      defaultAttachPrompt: "اقرا المرفق ده وقوللي المهم فيه.",
+      skillsPicker: "مهارة",
+      skillsHelp: "المهارات تعليمات جاهزة بتتحقن في الطلب. عدّل أي واحدة زي ما تحب، والتعديل بيتحفظ على جهازك.",
+      noSkill: "بدون مهارة",
+      skillsSaved: "المهارات اتحفظت",
+      skillsReset: "رجعت للافتراضي",
+      readAloud: "قراءة الردود بصوت",
+      speak: "اسمع الرد",
+      stopSpeak: "إيقاف الصوت",
+      readOn: "الصوت شغال",
+      readOff: "الصوت مقفول",
+      voiceUnsupported: "المتصفح ده مش بيدعم القراءة الصوتية.",
+      errNoKey: "مفيش مفتاح محفوظ. افتح الإعدادات وحط مفتاحك.",
+      errBusy: "كل المحاولات فشلت دلوقتي. استنى شوية وجرب تاني.",
+      errToolong: "المستند طويل على المفاتيح المتاحة. قسّم الملف أو حط مفتاح تاني من الإعدادات.",
+      errNetwork: "مفيش اتصال، أو المتصفح رفض الطلب (CORS). جرّب تفتح الصفحة من سيرفر محلي — الطريقة في README.",
+      errEmpty: "الرد رجع فاضي. جرّب تاني.",
+      errBlocked: "مش قادر يرد على الطلب ده.",
+      errVision: "المفاتيح المتاحة مش بتقرا صور. حط مفتاح بيقرا صور وجرب تاني.",
+      errUnknown: "حصل خطأ. جرّب تاني.",
+      openSettings: "افتح الإعدادات",
+      tools: { summarize: "تلخيص", quiz: "أسئلة مراجعة", explain: "اشرح نقطة", table: "حوّل لجدول" }
+    },
+    en: {
+      dir: "ltr",
+      newChat: "New chat",
+      history: "Chats",
+      settings: "Settings",
+      skills: "Skills",
+      emptyTitle: "Start a chat",
+      emptySub: "Upload a lecture or slide photos, then pick a skill to study with.",
+      placeholder: "Write a message…",
+      inputLabel: "Your message",
+      send: "Send",
+      stop: "Stop",
+      close: "Close",
+      menu: "Menu",
+      theme: "Toggle dark mode",
+      statusReady: "Ready",
+      statusThinking: "Thinking…",
+      statusEmpty: "Add a key",
+      memory: "Memory",
+      reasoning: "Reasoning",
+      thoughtFor: "Thought for",
+      thinkingStep: "Thinking…",
+      reasonPlan: "Plan",
+      reasonDraft: "Draft",
+      deepMode: "Deep think",
+      deepHint: "Deeper thinking: plan, draft, review — takes longer",
+      budgetLeft: "Left today: ",
+      memoryHelp: "Everything saved here is added to every new conversation. Edit or delete it anytime. You can also just say \"save this\" or \"remember that …\" in the chat.",
+      memoryPlaceholder: "Something you want remembered…",
+      memoryEmpty: "Memory is empty. Say \"save this\" and it shows up here.",
+      memorySaved: "Memory saved",
+      savedToMemory: "Saved to memory",
+      factSaved: "Saved to memory",
+      add: "Add",
+      clearAll: "Clear all",
+      confirmClear: "Clear all memory?",
+      memoryCleared: "Memory cleared",
+      privacyTitle: "Everything stays on this device",
+      privacyBody: "Chats, memory and keys are stored in this browser only. No server sees them. The only thing that leaves is the request you send, and it goes to the owner of the key you pasted.",
+      keysTitle: "Keys",
+      keysHelp: "Paste any key into any slot; the app files it in the right place. The first key is the primary one and the rest are optional — it uses whatever is available.",
+      keyWarn: "Keys are stored in this browser only (localStorage) and never sent anywhere except the key owner's own service.",
+      keySaved: "saved",
+      keyEmpty: "empty",
+      keyMoved: "That key was moved to its own slot.",
+      advanced: "Advanced",
+      temperature: "Temperature",
+      maxTokens: "Max output tokens",
+      brand: "Agent name shown in the UI",
+      persona: "Extra instructions for the model (optional)",
+      test: "Test keys",
+      save: "Save",
+      resetDefaults: "Reset defaults",
+      hint: "Enter to send · Shift+Enter for a new line · files are read on your device",
+      noKey: "No key yet. Open settings and add at least one.",
+      noChats: "No chats yet. Your first message will show up here.",
+      copy: "Copy",
+      copied: "Copied",
+      retry: "Retry",
+      confirmDelete: "Delete this chat?",
+      deleted: "Deleted",
+      needText: "Type or paste some text first, then use the tool.",
+      testing: "Testing…",
+      testOk: "Good, a key works ✓",
+      testFail: "No key answered. Check them and retry.",
+      saved: "Saved",
+      assistant: "Assistant",
+      attach: "Attach a file",
+      attachHint: "PDF, DOCX, TXT or an image",
+      reading: "Reading…",
+      removeFile: "Remove attachment",
+      fileUnsupported: "That file type isn't supported. Try PDF, DOCX, TXT or an image.",
+      fileOldDoc: ".doc isn't supported. Convert it to DOCX or PDF first.",
+      fileBig: "That file is too big. Limit is 20 MB.",
+      fileFail: "Couldn't read that file.",
+      tooManyFiles: "Up to 4 attachments per message.",
+      pdfScan: "Scanned PDF — read as an image",
+      attachments: "Attachments",
+      defaultAttachPrompt: "Read the attachment and tell me what matters in it.",
+      skillsPicker: "Skill",
+      skillsHelp: "Skills are ready-made instructions injected into the request. Edit any of them; changes stay on your device.",
+      noSkill: "No skill",
+      skillsSaved: "Skills saved",
+      skillsReset: "Reset to defaults",
+      readAloud: "Read replies aloud",
+      speak: "Read aloud",
+      stopSpeak: "Stop reading",
+      readOn: "Sound on",
+      readOff: "Sound off",
+      voiceUnsupported: "This browser doesn't support speech.",
+      errNoKey: "No key saved. Open settings and add one.",
+      errBusy: "Every attempt failed right now. Wait a moment and retry.",
+      errToolong: "The document is too long for the available keys. Split the file or add another key in settings.",
+      errNetwork: "No connection, or the browser blocked the request (CORS). Try opening the page from a local server — see the README.",
+      errEmpty: "The reply came back empty. Retry.",
+      errBlocked: "It can't answer this request.",
+      errVision: "Reading an image needs a vision-capable key. Add your primary key in Settings, then send the image again.",
+      errUnknown: "Something went wrong. Retry.",
+      openSettings: "Open settings",
+      tools: { summarize: "Summarize", quiz: "Quiz me", explain: "Explain a point", table: "Make a table" }
+    }
+  };
+
+  /* ---------- الأدوات ---------- */
+  var TOOLS = [
+    {
+      id: "summarize",
+      icon: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 6h14M5 10h14M5 14h9M5 18h6"/></svg>',
+      prompt: {
+        ar: "لخّص المادة دي لطالب طب سنة تانية. اعمل: النقط الأساسية مختصرة، الأرقام والأسماء اللي لازم تتحفظ، وأي حاجة بتتشابه وبتتلخبط. خلّي الرد منظم بالعربي.\n\nالمادة:\n---\n{text}\n---",
+        en: "Summarize this material for a second-year medical student. Give the key points, the numbers and names worth memorizing, and anything easily confused. Keep it organized.\n\nMaterial:\n---\n{text}\n---"
+      }
+    },
+    {
+      id: "quiz",
+      icon: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9.1 9a3 3 0 1 1 4.2 2.7c-.8.4-1.3 1.1-1.3 2"/><circle cx="12" cy="17.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="9"/></svg>',
+      prompt: {
+        ar: "من المادة دي اعمل ٨ أسئلة اختيار من متعدد (MCQ) لمذاكرة طب: ٤ اختيارات لكل سؤال، والإجابة الصحيحة في الآخر مع سبب سطر واحد لكل سؤال. غطّي المادة كلها.\n\nالمادة:\n---\n{text}\n---",
+        en: "Turn this material into 8 multiple-choice questions for medical revision: 4 options each, then the correct answers with a one-line reason. Cover all of it.\n\nMaterial:\n---\n{text}\n---"
+      }
+    },
+    {
+      id: "explain",
+      icon: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.4.3.5.8.5 1.3V16h6v-.8c0-.5.1-1 .5-1.3A6 6 0 0 0 12 3z"/></svg>',
+      prompt: {
+        ar: "اشرح النقطة دي لطالب طب سنة تانية ببساطة: الفكرة في سطرين، بعدها مثال سريري قصير، وبعدها الغلطة الشائعة اللي الطلبة بتقع فيها. خلّي الرد بالعربي ومختصر.\n\nالنقطة:\n---\n{text}\n---",
+        en: "Explain this point simply for a second-year medical student: the idea in two lines, then a short clinical example, then the common mistake students make.\n\nPoint:\n---\n{text}\n---"
+      }
+    },
+    {
+      id: "table",
+      icon: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 10h17M9.5 10v9M15 10v9"/></svg>',
+      prompt: {
+        ar: "حوّل المادة دي لجدول Markdown منظم: اختار أعمدة منطقية (المفهوم / التعريف أو الفرق / ملاحظة مذاكرة) وخلي كل صف مختصر. حط الجدول كامل من غير كلام زيادة.\n\nالمادة:\n---\n{text}\n---",
+        en: "Turn this material into a clean Markdown table: pick sensible columns (concept / definition or difference / revision note) and keep rows short. Output the table only.\n\nMaterial:\n---\n{text}\n---"
+      }
+    }
+  ];
+
+  /* ---------- الحالة ---------- */
+  var state = {
+    settings: loadSettings(),
+    ui: loadUI(),
+    chats: loadChats(),
+    skills: window.Skills.load(),
+    memory: loadMemory(),
+    activeId: null,
+    activeSkillId: null,
+    attachments: [],
+    streaming: false,
+    controller: null,
+    speakingId: null,
+    draft: null,
+    telegram: { phone: "" }
+  };
+
+  /* ---------- عناصر الصفحة ---------- */
+  var $ = function (id) { return document.getElementById(id); };
+  var el = {
+    html: document.documentElement,
+    sidebar: $("sidebar"),
+    scrim: $("scrim"),
+    chatList: $("chatList"),
+    messages: $("messages"),
+    chat: $("chat"),
+    empty: $("empty"),
+    emptySkills: $("emptySkills"),
+    input: $("input"),
+    form: $("composerForm"),
+    tools: $("tools"),
+    sendBtn: $("sendBtn"),
+    stopBtn: $("stopBtn"),
+    imageBtn: $("imageBtn"),
+    imageInput: $("imageInput"),
+    selMenu: $("selMenu"),
+    selCopy: $("selCopy"),
+    welcome: $("welcome"),
+    welcomeBtn: $("welcomeBtn"),
+    onboard: $("onboard"),
+    onboardLater: $("onboardLater"),
+    tgPhone: $("tgPhone"),
+    tgConnect: $("tgConnect"),
+    tgNote: $("tgNote"),
+    tgPhone2: $("tgPhone2"),
+    tgConnect2: $("tgConnect2"),
+    tgNote2: $("tgNote2"),
+    emptyBrand: $("emptyBrand"),
+    deepBtn: $("deepBtn"),
+    budgetChip: $("budgetChip"),
+    hint: $("hint"),
+    statusDot: $("statusDot"),
+    statusText: $("statusText"),
+    brandName: $("brandName"),
+    toast: $("toast"),
+    attachBtn: $("attachBtn"),
+    attachStrip: $("attachStrip"),
+    fileInput: $("fileInput"),
+    skillBtn: $("skillBtn"),
+    skillBtnText: $("skillBtnText"),
+    skillActive: $("skillActive"),
+    skillPicker: $("skillPicker"),
+    voiceBtn: $("voiceBtn"),
+    modal: $("settingsModal"),
+    keyList: $("keyList"),
+    tempInput: $("tempInput"),
+    maxTokensInput: $("maxTokensInput"),
+    brandInput: $("brandInput"),
+    personaInput: $("personaInput"),
+    testBtn: $("testBtn"),
+    saveBtn: $("saveBtn"),
+    settingsStatus: $("settingsStatus"),
+    skillsModal: $("skillsModal"),
+    skillsEditor: $("skillsEditor"),
+    skillsSave: $("skillsSave"),
+    skillsReset: $("skillsReset"),
+    skillsStatus: $("skillsStatus"),
+    memoryModal: $("memoryModal"),
+    memoryList: $("memoryList"),
+    memoryInput: $("memoryInput"),
+    memoryAdd: $("memoryAdd"),
+    memoryClear: $("memoryClear"),
+    memorySave: $("memorySave"),
+    memoryStatus: $("memoryStatus")
+  };
+
+  /* ============================================================
+     التخزين
+     ============================================================ */
+  function readJSON(key, fallback) {
+    try {
+      var raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      var val = JSON.parse(raw);
+      return val == null ? fallback : val;
+    } catch (e) { return fallback; }
+  }
+
+  function writeJSON(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch (e) { return false; }
+  }
+
+  function loadSettings() {
+    var saved = readJSON(LS_SETTINGS, {}) || {};
+    var out = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    if (saved.keys && typeof saved.keys === "object") {
+      Object.keys(P.registry).forEach(function (k) { out.keys[k] = String(saved.keys[k] || ""); });
+    }
+    if (typeof saved.temperature === "number") out.temperature = saved.temperature;
+    if (typeof saved.maxTokens === "number") out.maxTokens = saved.maxTokens;
+    if (typeof saved.brand === "string" && saved.brand.trim()) out.brand = saved.brand.trim().slice(0, 24);
+    if (typeof saved.persona === "string") out.persona = saved.persona;
+    return out;
+  }
+
+  function loadUI() {
+    var saved = readJSON(LS_UI, {}) || {};
+    return {
+      lang: "en",
+      theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : "auto",
+      readAloud: !!saved.readAloud
+    };
+  }
+
+  function loadChats() {
+    var saved = readJSON(LS_CHATS, []);
+    if (!Array.isArray(saved)) return [];
+    return saved.filter(function (c) { return c && c.id && Array.isArray(c.messages); });
+  }
+
+  // بنشيل بيانات الصور الكبيرة قبل الحفظ عشان ما نملاش الـlocalStorage
+  function sanitizedChats() {
+    return state.chats.map(function (c) {
+      return {
+        id: c.id, title: c.title, createdAt: c.createdAt, updatedAt: c.updatedAt,
+        messages: c.messages.map(function (m) {
+          return {
+            id: m.id, role: m.role, content: m.content, tool: m.tool || null,
+            skill: m.skill || null, error: m.error || null, ts: m.ts,
+            attachments: (m.attachments || []).map(function (a) {
+              return {
+                id: a.id, name: a.name, kind: a.kind, mime: a.mime, size: a.size,
+                pages: a.pages || null, note: a.note || null,
+                text: a.text ? a.text.slice(0, PERSIST_TEXT_CHARS) : ""
+              };
+            })
+          };
+        })
+      };
+    });
+  }
+
+  // الذاكرة بتتقرا وتتكتب من خلال طبقة واحدة (دلوقتي localStorage، وبعدين سيرفر)
+  function loadMemory() { return Agent.loadMemory(); }
+  function saveMemory() { return Agent.saveMemory(state.memory); }
+
+  function addFact(text) {
+    var clean = String(text || "").trim();
+    if (!clean) return null;
+    var fact = { id: uid(), text: clean.slice(0, 400), ts: Date.now() };
+    state.memory.unshift(fact);
+    saveMemory();
+    renderMemory();
+    return fact.id;
+  }
+
+  // كشف طلب الحفظ الطبيعي: «احفظ ده» / «افتكر إن …»
+  function detectMemoryIntent(text, chat) {
+    var t = String(text || "").trim();
+    if (!t) return null;
+
+    var m = /^(?:احفظ|احفظي|سجّل|سجل|خزّن|افتكر|افتكّر|خلي بالك)\s*(?:ده|دا|كده|كدا|إن|ان)?\s*[:：]?\s*([\s\S]*)$/i.exec(t);
+    var m2 = /(?:افتكر|افتكّر|خلي بالك)\s+(?:إن|ان)\s+([\s\S]+)/i.exec(t);
+    var fact = "";
+
+    if (m) fact = (m[1] || "").trim();
+    if (!fact && m2) fact = (m2[1] || "").trim();
+
+    if (!m && !m2) {
+      var en = /^(?:remember|save)\s+(?:that\s+)?([\s\S]+)$/i.exec(t);
+      if (!en) return null;
+      fact = (en[1] || "").trim();
+    }
+
+    if (fact.length > 2) return { fact: fact };
+
+    // «احفظ ده» بس → بنحفظ آخر رد
+    if (chat) {
+      for (var i = chat.messages.length - 1; i >= 0; i--) {
+        var msg = chat.messages[i];
+        if (msg.role === "assistant" && msg.content) return { fact: msg.content.slice(0, 500) };
+      }
+    }
+    return { fact: "" };
+  }
+
+  var saveTimer = null;
+  function saveChats() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () { writeJSON(LS_CHATS, sanitizedChats()); }, 250);
+  }
+  function saveSettings() { writeJSON(LS_SETTINGS, state.settings); }
+  function saveUI() { writeJSON(LS_UI, state.ui); }
+
+  /* ============================================================
+     أدوات صغيرة
+     ============================================================ */
+  function t(key) {
+    var dict = I18N[state.ui.lang] || I18N.ar;
+    if (dict[key] != null) return dict[key];
+    return I18N.ar[key] != null ? I18N.ar[key] : key;
+  }
+
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+
+  var toastTimer = null;
+  function toast(msg) {
+    el.toast.textContent = msg;
+    el.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.toast.hidden = true; }, 2800);
+  }
+
+  function hasAnyKey() {
+    return Object.keys(state.settings.keys).some(function (k) {
+      return (state.settings.keys[k] || "").trim();
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  /* ============================================================
+     ماركداون مبسّط وآمن
+     ============================================================ */
+  function inlineMd(s) {
+    return s
+      .replace(/`([^`\n]+)`/g, function (_, c) { return "<code>" + c + "</code>"; })
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+      .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, txt, url) {
+        return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + txt + "</a>";
+      });
+  }
+
+  var LATIN_RUN = /[A-Za-z][A-Za-z0-9+#.'’_\-]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9+#.'’_\-]*)*/g;
+
+  // بيلفّ أي مقطع لاتيني في <bdi> عشان العربي والإنجليزي مايتلخبطوش في نفس السطر
+  function fixBidi(root) {
+    if (!root || !document.createTreeWalker) return;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+
+    nodes.forEach(function (node) {
+      var parent = node.parentNode;
+      for (var p = parent; p && p !== root; p = p.parentNode) {
+        if (/^(CODE|PRE|SCRIPT|STYLE|BDI|TEXTAREA)$/.test(p.nodeName)) return;
+      }
+      var text = node.nodeValue || "";
+      if (!/[A-Za-z]/.test(text)) return;
+      LATIN_RUN.lastIndex = 0;
+      if (!LATIN_RUN.test(text)) return;
+      LATIN_RUN.lastIndex = 0;
+
+      var frag = document.createDocumentFragment();
+      var last = 0;
+      var m;
+      while ((m = LATIN_RUN.exec(text))) {
+        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        var bdi = document.createElement("bdi");
+        bdi.textContent = m[0];
+        frag.appendChild(bdi);
+        last = m.index + m[0].length;
+      }
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+      parent.replaceChild(frag, node);
+    });
+  }
+
+  function renderMarkdown(src) {
+    var text = String(src == null ? "" : src);
+    var html = "";
+    var segments = text.split(/```/);
+    for (var s = 0; s < segments.length; s++) {
+      var chunk = segments[s];
+      if (s % 2 === 1) {
+        var firstBreak = chunk.indexOf("\n");
+        var code = firstBreak === -1 ? chunk : chunk.slice(firstBreak + 1);
+        html += "<pre><code>" + escapeHtml(code.replace(/\n$/, "")) + "</code></pre>";
+      } else {
+        html += renderBlocks(escapeHtml(chunk));
+      }
+    }
+    return html;
+  }
+
+  function renderBlocks(escaped) {
+    var lines = escaped.split("\n");
+    var out = [];
+    var i = 0;
+
+    function isTableSep(line) {
+      return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+    }
+    function cells(line) {
+      return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(function (c) { return c.trim(); });
+    }
+
+    while (i < lines.length) {
+      var line = lines[i];
+      if (!line.trim()) { i++; continue; }
+
+      var h = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (h) {
+        var level = Math.min(h[1].length + 1, 4);
+        out.push("<h" + level + ">" + inlineMd(h[2].trim()) + "</h" + level + ">");
+        i++; continue;
+      }
+
+      if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+
+      if (line.indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+        var head = cells(line);
+        i += 2;
+        var rows = [];
+        while (i < lines.length && lines[i].indexOf("|") !== -1 && lines[i].trim()) { rows.push(cells(lines[i])); i++; }
+        var thead = "<thead><tr>" + head.map(function (c) { return "<th>" + inlineMd(c) + "</th>"; }).join("") + "</tr></thead>";
+        var tbody = "<tbody>" + rows.map(function (r) {
+          return "<tr>" + head.map(function (_, ci) { return "<td>" + inlineMd(r[ci] || "") + "</td>"; }).join("") + "</tr>";
+        }).join("") + "</tbody>";
+        out.push("<table>" + thead + tbody + "</table>");
+        continue;
+      }
+
+      if (/^\s*&gt;\s?/.test(line)) {
+        var quote = [];
+        while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) {
+          quote.push(lines[i].replace(/^\s*&gt;\s?/, "")); i++;
+        }
+        out.push("<blockquote>" + inlineMd(quote.join("<br>")) + "</blockquote>");
+        continue;
+      }
+
+      if (/^\s*[-*+]\s+/.test(line)) {
+        var items = [];
+        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*[-*+]\s+/, "")); i++;
+        }
+        out.push("<ul>" + items.map(function (it) { return "<li>" + inlineMd(it) + "</li>"; }).join("") + "</ul>");
+        continue;
+      }
+
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        var oitems = [];
+        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+          oitems.push(lines[i].replace(/^\s*\d+[.)]\s+/, "")); i++;
+        }
+        out.push("<ol>" + oitems.map(function (it) { return "<li>" + inlineMd(it) + "</li>"; }).join("") + "</ol>");
+        continue;
+      }
+
+      var para = [];
+      while (
+        i < lines.length && lines[i].trim() &&
+        !/^(#{1,6})\s+/.test(lines[i]) &&
+        !/^\s*[-*+]\s+/.test(lines[i]) &&
+        !/^\s*\d+[.)]\s+/.test(lines[i]) &&
+        !/^\s*&gt;\s?/.test(lines[i]) &&
+        !(lines[i].indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1]))
+      ) { para.push(lines[i]); i++; }
+      out.push("<p>" + inlineMd(para.join("<br>")) + "</p>");
+    }
+    return out.join("");
+  }
+
+  /* ============================================================
+     i18n
+     ============================================================ */
+  function applyI18n() {
+    var dict = I18N[state.ui.lang] || I18N.ar;
+    el.html.lang = state.ui.lang;
+    el.html.dir = dict.dir;
+
+    document.querySelectorAll("[data-i18n]").forEach(function (node) {
+      var k = node.getAttribute("data-i18n");
+      if (dict[k] != null) node.textContent = dict[k];
+    });
+    document.querySelectorAll("[data-i18n-ph]").forEach(function (node) {
+      var k = node.getAttribute("data-i18n-ph");
+      if (dict[k] != null) node.setAttribute("placeholder", dict[k]);
+    });
+    document.querySelectorAll("[data-i18n-aria]").forEach(function (node) {
+      var k = node.getAttribute("data-i18n-aria");
+      if (dict[k] != null) node.setAttribute("aria-label", dict[k]);
+    });
+
+    el.hint.textContent = dict.hint;
+    el.brandName.textContent = state.settings.brand || "Verity";
+    if (el.emptyBrand) el.emptyBrand.textContent = state.settings.brand || "Verity";
+    document.title = state.settings.brand || "Verity";
+
+    renderTools();
+    renderSkillCards();
+    renderChatList();
+    renderMessages();
+    renderAttachStrip();
+    renderKeySlots();
+    renderSkillButton();
+    renderMemory();
+    updateVoiceButton();
+    updateStatus(state.streaming ? "thinking" : (hasAnyKey() ? "ready" : "empty"));
+    updateSendState();
+  }
+
+  /* ============================================================
+     الحالة (شريط علوي محايد، مفيش أسماء موديلات)
+     ============================================================ */
+  function updateStatus(kind) {
+    var map = { ready: "statusReady", thinking: "statusThinking", empty: "statusEmpty" };
+    el.statusText.textContent = t(map[kind] || "statusReady");
+    el.statusDot.dataset.state = kind;
+  }
+
+  /* ============================================================
+     الأدوات
+     ============================================================ */
+  function toolButton(tool, cls) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.setAttribute("data-tool", tool.id);
+    var label = t("tools")[tool.id];
+    b.innerHTML = tool.icon + "<span>" + label + "</span>";
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.addEventListener("click", function () { runTool(tool.id); });
+    return b;
+  }
+
+  function renderTools() {
+    el.tools.innerHTML = "";
+    TOOLS.forEach(function (tool) { el.tools.appendChild(toolButton(tool, "tool-btn")); });
+  }
+
+  /* ============================================================
+     المهارات: البطاقات، الزر، القائمة، شاشة التعديل
+     ============================================================ */
+  function skillById(id) {
+    return state.skills.filter(function (s) { return s.id === id; })[0] || null;
+  }
+
+  function renderSkillCards() {
+    el.emptySkills.innerHTML = "";
+    state.skills.forEach(function (skill) {
+      var card = document.createElement("button");
+      card.type = "button";
+      card.className = "skill-card";
+      card.innerHTML =
+        '<span class="skill-card__icon">' + skill.icon + "</span>" +
+        '<span class="skill-card__name">' + escapeHtml(skill.name[state.ui.lang] || skill.name.ar) + "</span>" +
+        '<span class="skill-card__hint">' + escapeHtml(skill.hint[state.ui.lang] || skill.hint.ar) + "</span>";
+      card.addEventListener("click", function () {
+        setActiveSkill(skill.id);
+        el.input.focus();
+      });
+      el.emptySkills.appendChild(card);
+    });
+  }
+
+  function renderSkillButton() {
+    var skill = state.activeSkillId ? skillById(state.activeSkillId) : null;
+    if (skill) {
+      el.skillBtn.classList.add("is-on");
+      el.skillBtnText.hidden = true;
+      el.skillActive.hidden = false;
+      el.skillActive.textContent = skill.name[state.ui.lang] || skill.name.ar;
+    } else {
+      el.skillBtn.classList.remove("is-on");
+      el.skillBtnText.hidden = false;
+      el.skillActive.hidden = true;
+    }
+  }
+
+  function setActiveSkill(id) {
+    state.activeSkillId = state.activeSkillId === id ? null : id;
+    renderSkillButton();
+    closeSkillPicker();
+  }
+
+  function renderSkillPicker() {
+    el.skillPicker.innerHTML = "";
+
+    var none = document.createElement("button");
+    none.type = "button";
+    none.className = "popover__item" + (state.activeSkillId ? "" : " is-on");
+    none.textContent = t("noSkill");
+    none.addEventListener("click", function () { state.activeSkillId = null; renderSkillButton(); closeSkillPicker(); });
+    el.skillPicker.appendChild(none);
+
+    state.skills.forEach(function (skill) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "popover__item" + (state.activeSkillId === skill.id ? " is-on" : "");
+      b.innerHTML = '<span class="popover__icon">' + skill.icon + "</span>" +
+        "<span>" + escapeHtml(skill.name[state.ui.lang] || skill.name.ar) + "</span>";
+      b.addEventListener("click", function () {
+        state.activeSkillId = skill.id;
+        renderSkillButton();
+        closeSkillPicker();
+        el.input.focus();
+      });
+      el.skillPicker.appendChild(b);
+    });
+
+    var edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "popover__item popover__item--muted";
+    edit.textContent = t("skills") + "…";
+    edit.addEventListener("click", function () { closeSkillPicker(); openSkills(); });
+    el.skillPicker.appendChild(edit);
+  }
+
+  function openSkillPicker() {
+    renderSkillPicker();
+    el.skillPicker.hidden = false;
+    el.skillBtn.setAttribute("aria-expanded", "true");
+  }
+  function closeSkillPicker() {
+    el.skillPicker.hidden = true;
+    el.skillBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function openSkills() {
+    el.skillsEditor.innerHTML = "";
+    state.skills.forEach(function (skill) {
+      var wrap = document.createElement("div");
+      wrap.className = "skill-edit";
+      wrap.dataset.id = skill.id;
+
+      var head = document.createElement("div");
+      head.className = "skill-edit__head";
+      head.innerHTML = '<span class="skill-edit__icon">' + skill.icon + "</span>";
+
+      var name = document.createElement("input");
+      name.className = "input skill-edit__name";
+      name.value = skill.name[state.ui.lang] || skill.name.ar;
+      name.maxLength = 32;
+      head.appendChild(name);
+      wrap.appendChild(head);
+
+      var area = document.createElement("textarea");
+      area.className = "input input--area skill-edit__text";
+      area.rows = 5;
+      area.value = skill.instructions;
+      function grow() {
+        area.style.height = "auto";
+        area.style.height = Math.min(area.scrollHeight + 2, 360) + "px";
+      }
+      area.addEventListener("input", grow);
+      setTimeout(grow, 0);
+      wrap.appendChild(area);
+
+      el.skillsEditor.appendChild(wrap);
+    });
+    el.skillsStatus.textContent = "";
+    el.skillsModal.hidden = false;
+  }
+
+  function closeSkills() { el.skillsModal.hidden = true; }
+
+  function saveSkillsFromEditor() {
+    var list = [];
+    el.skillsEditor.querySelectorAll(".skill-edit").forEach(function (wrap) {
+      var id = wrap.dataset.id;
+      var base = skillById(id);
+      var nameVal = wrap.querySelector(".skill-edit__name").value.trim();
+      var textVal = wrap.querySelector(".skill-edit__text").value.trim();
+      list.push({
+        id: id,
+        icon: base.icon,
+        hint: base.hint,
+        name: {
+          ar: state.ui.lang === "ar" ? (nameVal || base.name.ar) : base.name.ar,
+          en: state.ui.lang === "en" ? (nameVal || base.name.en) : base.name.en
+        },
+        instructions: textVal || base.instructions
+      });
+    });
+    state.skills = list;
+    window.Skills.save(list);
+    closeSkills();
+    renderSkillCards();
+    renderSkillButton();
+    toast(t("skillsSaved"));
+  }
+
+  /* ============================================================
+     المحادثات
+     ============================================================ */
+  function activeChat() {
+    if (!state.activeId) return null;
+    for (var i = 0; i < state.chats.length; i++) {
+      if (state.chats[i].id === state.activeId) return state.chats[i];
+    }
+    return null;
+  }
+
+  function ensureChat() {
+    var chat = activeChat();
+    if (chat) return chat;
+    chat = { id: uid(), title: "", createdAt: Date.now(), updatedAt: Date.now(), messages: [] };
+    state.chats.unshift(chat);
+    state.activeId = chat.id;
+    return chat;
+  }
+
+  function renderChatList() {
+    el.chatList.innerHTML = "";
+    var sorted = state.chats.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+
+    if (!sorted.length) {
+      var p = document.createElement("p");
+      p.className = "chat-list__empty";
+      p.textContent = t("noChats");
+      el.chatList.appendChild(p);
+      return;
+    }
+
+    sorted.forEach(function (chat) {
+      var item = document.createElement("div");
+      item.className = "chat-item" + (chat.id === state.activeId ? " is-active" : "");
+      item.setAttribute("role", "button");
+      item.tabIndex = 0;
+      item.dataset.id = chat.id;
+
+      var title = document.createElement("span");
+      title.className = "chat-item__title";
+      title.textContent = chat.title || (state.ui.lang === "ar" ? "محادثة بدون عنوان" : "Untitled chat");
+
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "chat-item__del";
+      del.setAttribute("aria-label", "delete");
+      del.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>';
+      del.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (!window.confirm(t("confirmDelete"))) return;
+        state.chats = state.chats.filter(function (c) { return c.id !== chat.id; });
+        if (state.activeId === chat.id) state.activeId = null;
+        saveChats();
+        renderChatList();
+        renderMessages();
+        toast(t("deleted"));
+      });
+
+      function open() {
+        state.activeId = chat.id;
+        renderChatList();
+        renderMessages();
+        closeSidebar();
+        el.input.focus();
+      }
+      item.addEventListener("click", open);
+      item.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); }
+      });
+
+      item.appendChild(title);
+      item.appendChild(del);
+      el.chatList.appendChild(item);
+    });
+  }
+
+  /* ============================================================
+     رسم الرسائل
+     ============================================================ */
+  function isNearBottom() {
+    return el.chat.scrollHeight - el.chat.scrollTop - el.chat.clientHeight < 140;
+  }
+  function scrollToBottom(force) {
+    if (force || isNearBottom()) el.chat.scrollTop = el.chat.scrollHeight;
+  }
+
+  function attachmentChips(list, withRemove) {
+    var wrap = document.createElement("div");
+    wrap.className = "msg__files";
+    (list || []).forEach(function (a) {
+      var chip = document.createElement("span");
+      chip.className = "file-chip file-chip--static";
+      chip.innerHTML = fileIcon(a.kind) + "<span>" + escapeHtml(a.name) + "</span>" +
+        (a.kind === "image" ? "" : '<span class="file-chip__meta">' + escapeHtml(String(a.pages || "")) + "</span>");
+      wrap.appendChild(chip);
+    });
+    return wrap;
+  }
+
+  function fileIcon(kind) {
+    if (kind === "image") {
+      return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.4"/><path d="M4 17l4.5-4.5 3.5 3.5 3-3L20 17"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+  }
+
+  function messageNode(msg) {
+    var wrap = document.createElement("div");
+    wrap.className = "msg msg--" + (msg.role === "user" ? "user" : "assistant");
+    wrap.dataset.id = msg.id;
+
+    if (msg.role === "user") {
+      var body = document.createElement("div");
+      body.className = "msg__body";
+      if (msg.attachments && msg.attachments.length) body.appendChild(attachmentChips(msg.attachments));
+      if (msg.tool || msg.skill) {
+        var inner = document.createElement("div");
+        var badge = document.createElement("span");
+        badge.className = "msg__tool";
+        var skill = msg.skill ? skillById(msg.skill) : null;
+        badge.textContent = skill
+          ? (skill.name[state.ui.lang] || skill.name.ar)
+          : (t("tools")[msg.tool] || msg.tool);
+        inner.appendChild(badge);
+        inner.appendChild(document.createTextNode(msg.content));
+        body.appendChild(inner);
+      } else if (msg.content) {
+        var textEl = document.createElement("div");
+        textEl.textContent = msg.content;
+        body.appendChild(textEl);
+      }
+      if (msg.savedFact) {
+        var memBadge = document.createElement("span");
+        memBadge.className = "msg__tool msg__tool--mem";
+        memBadge.textContent = t("savedToMemory");
+        body.appendChild(memBadge);
+      }
+      wrap.appendChild(body);
+      return wrap;
+    }
+
+    var avatar = document.createElement("div");
+    avatar.className = "msg__avatar";
+    avatar.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 8h14M5 13h9M5 18h11"/></svg>';
+
+    var main = document.createElement("div");
+    main.className = "msg__main";
+
+    var meta = document.createElement("div");
+    meta.className = "msg__meta";
+    var who = document.createElement("span");
+    who.className = "msg__who";
+    who.textContent = state.settings.brand || t("assistant");
+    meta.appendChild(who);
+
+    var bodyEl = document.createElement("div");
+    bodyEl.className = "msg__body md";
+    bodyEl.dataset.body = msg.id;
+    if (msg.streaming && !msg.content) {
+      bodyEl.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
+    } else {
+      bodyEl.innerHTML = renderMarkdown(msg.content || "");
+      fixBidi(bodyEl);
+    }
+
+    main.appendChild(meta);
+
+    if (msg.reasoning && (msg.reasoning.plan || msg.reasoning.draft)) {
+      var det = document.createElement("details");
+      det.className = "reason";
+      var sum = document.createElement("summary");
+      var secs = Math.max(1, Math.round((msg.reasoning.ms || 0) / 1000));
+      var line = msg.reasoning.live
+        ? t("thinkingStep")
+        : t("thoughtFor") + " " + secs + "s";
+      sum.innerHTML = '<svg class="reason__chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>' +
+        "<span>" + escapeHtml(line) + "</span>";
+      det.appendChild(sum);
+      var inner = document.createElement("div");
+      inner.className = "reason__body md";
+      var steps = msg.reasoning.steps || [];
+      if (!steps.length) {
+        if (msg.reasoning.plan) steps = steps.concat([{ kind: "plan", text: msg.reasoning.plan }]);
+        if (msg.reasoning.draft) steps = steps.concat([{ kind: "draft", text: msg.reasoning.draft }]);
+      }
+      inner.innerHTML = steps.map(function (st) {
+        var label = st.kind === "plan" ? t("reasonPlan") : (st.kind === "draft" ? t("reasonDraft") : "");
+        return '<div class="reason__step"><span class="reason__label">' + escapeHtml(label) + '</span><div class="reason__text">' +
+          renderMarkdown(st.text || "") + "</div></div>";
+      }).join("");
+      fixBidi(inner);
+      det.appendChild(inner);
+      main.appendChild(det);
+    }
+
+    main.appendChild(bodyEl);
+
+    if (msg.error) {
+      var err = document.createElement("div");
+      err.className = "msg__error";
+      err.textContent = errorText(msg.error);
+      var retry = document.createElement("button");
+      retry.type = "button";
+      retry.textContent = t("retry");
+      retry.addEventListener("click", function () { retryMessage(msg.id); });
+      err.appendChild(retry);
+      if (msg.error === "nokey" || msg.error === "auth" || msg.error === "novision" || msg.error === "toolong") {
+        var openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.textContent = t("openSettings");
+        openBtn.addEventListener("click", openSettings);
+        err.appendChild(openBtn);
+      }
+      main.appendChild(err);
+    }
+
+    var actions = document.createElement("div");
+    actions.className = "msg__actions";
+
+    if (msg.content && !msg.streaming) {
+      var copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "icon-btn";
+      copyBtn.setAttribute("aria-label", t("copy"));
+      copyBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+      copyBtn.addEventListener("click", function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(msg.content || "").then(function () { toast(t("copied")); });
+        }
+      });
+      actions.appendChild(copyBtn);
+
+      var speakBtn = document.createElement("button");
+      speakBtn.type = "button";
+      speakBtn.className = "icon-btn" + (state.speakingId === msg.id ? " is-on" : "");
+      speakBtn.setAttribute("aria-label", t("speak"));
+      speakBtn.dataset.speak = msg.id;
+      speakBtn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3L12 5v14L7 14.5H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/></svg>';
+      speakBtn.addEventListener("click", function () { toggleSpeak(msg); });
+      actions.appendChild(speakBtn);
+    }
+
+    main.appendChild(actions);
+
+    wrap.appendChild(avatar);
+    wrap.appendChild(main);
+    return wrap;
+  }
+
+  function errorText(code) {
+    var map = {
+      nokey: "errNoKey", auth: "errNoKey", exhausted: "errBusy",
+      network: "errNetwork", empty: "errEmpty", blocked: "errBlocked",
+      vision: "errVision", novision: "errVision", toolong: "errToolong"
+    };
+    return t(map[code] || "errUnknown");
+  }
+
+  function renderMessages() {
+    var chat = activeChat();
+    el.messages.innerHTML = "";
+    if (!chat || !chat.messages.length) { el.empty.hidden = false; return; }
+    el.empty.hidden = true;
+    var frag = document.createDocumentFragment();
+    chat.messages.forEach(function (m) { frag.appendChild(messageNode(m)); });
+    el.messages.appendChild(frag);
+    scrollToBottom(true);
+  }
+
+  function updateStreamingNode(msg) {
+    var node = el.messages.querySelector('[data-body="' + msg.id + '"]');
+    if (!node) { renderMessages(); return; }
+    node.innerHTML = msg.content
+      ? renderMarkdown(msg.content)
+      : '<span class="typing"><span></span><span></span><span></span></span>';
+    if (msg.content) fixBidi(node);
+  }
+
+  /* ============================================================
+     الصوت: قراءة الردود (SpeechSynthesis، مفيش أي API)
+     ============================================================ */
+  function plainForSpeech(md) {
+    return String(md || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/`([^`]*)`/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/[*_#>|~]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function pickVoice() {
+    if (!window.speechSynthesis) return null;
+    var voices = window.speechSynthesis.getVoices() || [];
+    var ar = voices.filter(function (v) { return /^ar/i.test(v.lang || ""); });
+    var eg = ar.filter(function (v) { return /ar[-_]EG/i.test(v.lang || ""); });
+    return eg[0] || ar[0] || null;
+  }
+
+  function stopSpeak() {
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    state.speakingId = null;
+    document.querySelectorAll("[data-speak]").forEach(function (b) { b.classList.remove("is-on"); });
+  }
+
+  function speak(text, msgId) {
+    if (!window.speechSynthesis) { toast(t("voiceUnsupported")); return; }
+    var clean = plainForSpeech(text);
+    if (!clean) return;
+    stopSpeak();
+    var u = new SpeechSynthesisUtterance(clean.slice(0, 6000));
+    var v = pickVoice();
+    if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = "ar-EG"; }
+    u.rate = 1;
+    u.onend = function () { state.speakingId = null; };
+    state.speakingId = msgId || null;
+    var btn = msgId ? el.messages.querySelector('[data-speak="' + msgId + '"]') : null;
+    if (btn) btn.classList.add("is-on");
+    window.speechSynthesis.speak(u);
+  }
+
+  function toggleSpeak(msg) {
+    if (state.speakingId === msg.id) { stopSpeak(); return; }
+    speak(msg.content, msg.id);
+  }
+
+  function updateVoiceButton() {
+    var on = !!state.ui.readAloud;
+    el.voiceBtn.classList.toggle("is-on", on);
+    el.voiceBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    el.voiceBtn.title = on ? t("readOn") : t("readOff");
+  }
+
+  /* ============================================================
+     الإرسال
+     ============================================================ */
+  function updateSendState() {
+    var hasText = el.input.value.trim().length > 0;
+    var hasFiles = state.attachments.length > 0;
+    el.sendBtn.disabled = state.streaming || (!hasText && !hasFiles);
+    el.stopBtn.hidden = !state.streaming;
+    el.input.setAttribute("aria-busy", state.streaming ? "true" : "false");
+  }
+
+  function requestMessages(chat) {
+    var list = chat.messages.filter(function (m) {
+      return m.role === "user" || (m.role === "assistant" && m.content);
+    });
+
+    return list.map(function (m) {
+      var content = m.content || "";
+      if (m.role === "user" && m.tool) {
+        var tool = TOOLS.filter(function (x) { return x.id === m.tool; })[0];
+        if (tool) content = tool.prompt[state.ui.lang].replace("{text}", content);
+      }
+      return {
+        role: m.role,
+        content: content,
+        attachments: (m.attachments || []).map(function (a) {
+          return { name: a.name, kind: a.kind, text: a.text || "", dataUrl: a.dataUrl, extraImages: a.extraImages };
+        })
+      };
+    });
+  }
+
+  function send(text, toolId) {
+    if (state.streaming) return;
+    var atts = state.attachments.slice();
+    text = (text || "").trim();
+    if (!text && !atts.length) return;
+
+    var promptText = text || t("defaultAttachPrompt");
+    var chat = ensureChat();
+
+    var memIntent = detectMemoryIntent(promptText, chat);
+    var savedFact = null;
+    if (memIntent && memIntent.fact) {
+      savedFact = addFact(memIntent.fact);
+      if (savedFact) toast(t("factSaved"));
+    }
+
+    var userMsg = {
+      id: uid(), role: "user", content: promptText,
+      tool: toolId || null,
+      skill: toolId ? null : (state.activeSkillId || null),
+      attachments: atts,
+      savedFact: savedFact,
+      ts: Date.now()
+    };
+    chat.messages.push(userMsg);
+
+    if (!chat.title) {
+      chat.title = (text || (atts[0] && atts[0].name) || "").replace(/\s+/g, " ").slice(0, 44);
+    }
+    chat.updatedAt = Date.now();
+
+    el.input.value = "";
+    state.attachments = [];
+    renderAttachStrip();
+    autoGrow();
+    renderChatList();
+    renderMessages();
+    updateSendState();
+
+    var assistantMsg = { id: uid(), role: "assistant", content: "", streaming: true, ts: Date.now() };
+    chat.messages.push(assistantMsg);
+
+    state.streaming = true;
+    state.controller = new AbortController();
+    updateStatus("thinking");
+    updateSendState();
+    renderMessages();
+    scrollToBottom(true);
+
+    var lastPaint = 0;
+    var pending = false;
+    function paint() {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(function () {
+        pending = false;
+        lastPaint = Date.now();
+        updateStreamingNode(assistantMsg);
+        scrollToBottom(false);
+      });
+    }
+
+    var allImages = [];
+    atts.forEach(function (a) {
+      if (a.kind === "image" && a.dataUrl) allImages.push(a.dataUrl);
+      if (a.extraImages) allImages = allImages.concat(a.extraImages);
+    });
+
+    Agent.sendToAgent({
+      messages: requestMessages(chat),
+      attachments: atts,
+      skill: state.activeSkillId ? skillById(state.activeSkillId) : null,
+      memory: state.memory,
+      mode: state.ui.deep ? "deep" : "auto",
+      onStep: function (step) {
+        if (!assistantMsg.reasoning) assistantMsg.reasoning = { steps: [], live: true, ms: 0 };
+        assistantMsg.reasoning.steps = (assistantMsg.reasoning.steps || []).concat([step]);
+        assistantMsg.reasoning.live = true;
+        renderMessages();
+        scrollToBottom(false);
+      },
+      images: allImages,
+      lang: state.ui.lang,
+      persona: state.settings.persona,
+      temperature: state.settings.temperature,
+      maxTokens: state.settings.maxTokens,
+      keys: state.settings.keys,
+      signal: state.controller.signal,
+      onDelta: function (delta) {
+        assistantMsg.content += delta;
+        if (Date.now() - lastPaint > 55) paint();
+      },
+      onReset: function () {
+        assistantMsg.content = "";
+        paint();
+      }
+    }).catch(function (err) {
+      if (err && err.aborted) return;
+      assistantMsg.error = (err && err.code) || "unknown";
+      if (assistantMsg.error === "nokey") openSettings();
+    }).then(function (res) {
+      if (res && res.reasoning) assistantMsg.reasoning = res.reasoning;
+      if (assistantMsg.reasoning) assistantMsg.reasoning.live = false;
+      assistantMsg.streaming = false;
+      state.streaming = false;
+      state.controller = null;
+      updateStatus(hasAnyKey() ? "ready" : "empty");
+      updateBudget();
+      chat.updatedAt = Date.now();
+      saveChats();
+      renderMessages();
+      updateSendState();
+      if (state.ui.readAloud && assistantMsg.content) speak(assistantMsg.content, assistantMsg.id);
+    });
+  }
+
+  function retryMessage(assistantId) {
+    var chat = activeChat();
+    if (!chat || state.streaming) return;
+    var idx = -1;
+    for (var i = 0; i < chat.messages.length; i++) {
+      if (chat.messages[i].id === assistantId) { idx = i; break; }
+    }
+    if (idx < 1) return;
+    var userMsg = null;
+    for (var j = idx - 1; j >= 0; j--) {
+      if (chat.messages[j].role === "user") { userMsg = chat.messages[j]; break; }
+    }
+    if (!userMsg) return;
+    chat.messages = chat.messages.slice(0, idx);
+    saveChats();
+    state.attachments = (userMsg.attachments || []).slice();
+    if (userMsg.skill) state.activeSkillId = userMsg.skill;
+    renderSkillButton();
+    send(userMsg.content, userMsg.tool);
+  }
+
+  function stopStreaming() {
+    if (state.controller) state.controller.abort();
+  }
+
+  function runTool(toolId) {
+    var text = el.input.value.trim();
+    if (!text && !state.attachments.length) {
+      el.input.focus();
+      toast(t("needText"));
+      return;
+    }
+    send(text, toolId);
+  }
+
+  /* ============================================================
+     المرفقات
+     ============================================================ */
+  function renderAttachStrip() {
+    el.attachStrip.innerHTML = "";
+    if (!state.attachments.length) { el.attachStrip.hidden = true; return; }
+    el.attachStrip.hidden = false;
+
+    state.attachments.forEach(function (att) {
+      var chip = document.createElement("span");
+      chip.className = "file-chip";
+      chip.innerHTML = fileIcon(att.kind) +
+        '<span class="file-chip__name">' + escapeHtml(att.name) + "</span>" +
+        '<span class="file-chip__meta">' + (att.kind === "pending" ? t("reading") : (att.kind === "image" ? "IMG" : (att.pages ? att.pages + "p" : "TXT"))) + "</span>";
+
+      var rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "file-chip__x";
+      rm.setAttribute("aria-label", t("removeFile"));
+      rm.innerHTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+      rm.addEventListener("click", function () {
+        state.attachments = state.attachments.filter(function (x) { return x.id !== att.id; });
+        renderAttachStrip();
+        updateSendState();
+      });
+      chip.appendChild(rm);
+      el.attachStrip.appendChild(chip);
+    });
+  }
+
+  function addFiles(fileList) {
+    Array.prototype.forEach.call(fileList || [], function (file) {
+      if (state.attachments.length >= MAX_FILES) { toast(t("tooManyFiles")); return; }
+      if (file.size > MAX_FILE_BYTES) { toast(t("fileBig")); return; }
+
+      var placeholder = { id: uid(), name: file.name, kind: "pending", size: file.size };
+      state.attachments.push(placeholder);
+      renderAttachStrip();
+      updateSendState();
+
+      F.extract(file).then(function (att) {
+        var i = state.attachments.indexOf(placeholder);
+        if (i === -1) return;
+        state.attachments[i] = att;
+        renderAttachStrip();
+        updateSendState();
+        if (att.note === "pdf-scan") toast(t("pdfScan"));
+      }).catch(function (err) {
+        state.attachments = state.attachments.filter(function (x) { return x !== placeholder; });
+        renderAttachStrip();
+        updateSendState();
+        var msg = err && err.message === "doc-old" ? t("fileOldDoc")
+          : err && err.message === "unsupported" ? t("fileUnsupported")
+          : t("fileFail");
+        toast(msg);
+      });
+    });
+  }
+
+  /* ============================================================
+     الذاكرة
+     ============================================================ */
+  function renderMemory() {
+    if (!el.memoryList) return;
+    el.memoryList.innerHTML = "";
+
+    if (!state.memory.length) {
+      var empty = document.createElement("p");
+      empty.className = "memory-empty";
+      empty.textContent = t("memoryEmpty");
+      el.memoryList.appendChild(empty);
+      return;
+    }
+
+    state.memory.forEach(function (fact) {
+      var row = document.createElement("div");
+      row.className = "memory-item";
+
+      var input = document.createElement("input");
+      input.className = "input memory-item__text";
+      input.type = "text";
+      input.value = fact.text;
+      input.maxLength = 400;
+      input.addEventListener("input", function () { fact.text = input.value; });
+
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "icon-btn memory-item__del";
+      del.setAttribute("aria-label", t("removeFile"));
+      del.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/></svg>';
+      del.addEventListener("click", function () {
+        state.memory = state.memory.filter(function (f) { return f.id !== fact.id; });
+        saveMemory();
+        renderMemory();
+      });
+
+      row.appendChild(input);
+      row.appendChild(del);
+      el.memoryList.appendChild(row);
+    });
+  }
+
+  function openMemory() {
+    renderMemory();
+    el.memoryStatus.textContent = "";
+    el.memoryInput.value = "";
+    el.memoryModal.hidden = false;
+    setTimeout(function () { el.memoryInput.focus(); }, 30);
+  }
+  function closeMemory() { el.memoryModal.hidden = true; }
+
+  /* ============================================================
+     مربع الكتابة
+     ============================================================ */
+  function autoGrow() {
+    el.input.style.height = "auto";
+    el.input.style.height = Math.min(el.input.scrollHeight, 190) + "px";
+  }
+
+  /* ============================================================
+     الشريط الجانبي
+     ============================================================ */
+  function openSidebar() { el.sidebar.classList.add("is-open"); el.scrim.hidden = false; }
+  function closeSidebar() { el.sidebar.classList.remove("is-open"); el.scrim.hidden = true; }
+
+  /* ============================================================
+     الإعدادات: خانات المفاتيح
+     ============================================================ */
+  function renderKeySlots() {
+    el.keyList.innerHTML = "";
+    var d = state.draft || state.settings;
+
+    KEY_SLOTS.forEach(function (slot) {
+      var row = document.createElement("div");
+      row.className = "key-slot";
+
+      var label = document.createElement("span");
+      label.className = "key-slot__label";
+      label.textContent = slot.label[state.ui.lang] || slot.label.ar;
+
+      var input = document.createElement("input");
+      input.className = "input key-slot__input";
+      input.type = "password";
+      input.dir = "ltr";
+      input.spellcheck = false;
+      input.autocomplete = "off";
+      input.dataset.slot = slot.id;
+      input.value = d.keys[slot.id] || "";
+      input.setAttribute("aria-label", label.textContent);
+
+      var stateEl = document.createElement("span");
+      stateEl.className = "key-slot__state" + (input.value.trim() ? " is-on" : "");
+      stateEl.textContent = input.value.trim() ? t("keySaved") : t("keyEmpty");
+
+      var eye = document.createElement("button");
+      eye.type = "button";
+      eye.className = "icon-btn key-slot__eye";
+      eye.setAttribute("aria-label", t("show"));
+      eye.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>';
+      eye.addEventListener("click", function () {
+        input.type = input.type === "password" ? "text" : "password";
+      });
+
+      input.addEventListener("input", function () {
+        var val = input.value.trim();
+        var detected = P.detect(val);
+        if (detected && detected !== slot.id && state.draft) {
+          state.draft.keys[detected] = val;
+          state.draft.keys[slot.id] = "";
+          input.value = "";
+          setStatus(t("keyMoved"), "ok");
+          renderKeySlots();
+          return;
+        }
+        if (state.draft) state.draft.keys[slot.id] = val;
+        stateEl.textContent = val ? t("keySaved") : t("keyEmpty");
+        stateEl.classList.toggle("is-on", !!val);
+      });
+
+      var field = document.createElement("div");
+      field.className = "key-slot__field";
+      field.appendChild(input);
+      field.appendChild(eye);
+      field.appendChild(stateEl);
+
+      row.appendChild(label);
+      row.appendChild(field);
+      if (slot.hint) {
+        var hint = document.createElement("p");
+        hint.className = "key-slot__hint";
+        hint.textContent = slot.hint[state.ui.lang] || slot.hint.ar;
+        row.appendChild(hint);
+      }
+      el.keyList.appendChild(row);
+    });
+  }
+
+  function setStatus(text, tone) {
+    el.settingsStatus.textContent = text || "";
+    if (tone) el.settingsStatus.setAttribute("data-tone", tone);
+    else el.settingsStatus.removeAttribute("data-tone");
+  }
+
+  function openSettings() {
+    state.draft = {
+      keys: (function () {
+        var k = {};
+        Object.keys(P.registry).forEach(function (id) { k[id] = state.settings.keys[id] || ""; });
+        return k;
+      })()
+    };
+    renderKeySlots();
+    el.tempInput.value = state.settings.temperature;
+    el.maxTokensInput.value = state.settings.maxTokens;
+    el.brandInput.value = state.settings.brand;
+    el.personaInput.value = state.settings.persona;
+    setStatus("");
+    el.modal.hidden = false;
+    setTimeout(function () {
+      var first = el.keyList.querySelector("input");
+      if (first) first.focus();
+    }, 30);
+  }
+
+  function closeSettings() {
+    el.modal.hidden = true;
+    state.draft = null;
+    if (location.hash === "#settings") {
+      try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { location.hash = ""; }
+    }
+  }
+
+  /* ============================================================
+     الأحداث
+     ============================================================ */
+  function bind() {
+    el.input.addEventListener("input", function () { autoGrow(); updateSendState(); });
+    el.input.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        if (!el.sendBtn.disabled) el.form.requestSubmit();
+      }
+    });
+    el.form.addEventListener("submit", function (ev) {
+      ev.preventDefault();
+      send(el.input.value, null);
+    });
+    el.stopBtn.addEventListener("click", stopStreaming);
+    if (el.deepBtn) {
+      el.deepBtn.addEventListener("click", function () {
+        state.ui.deep = !state.ui.deep;
+        renderDeepBtn();
+      });
+    }
+
+    el.attachBtn.addEventListener("click", function () { el.fileInput.click(); });
+    if (el.imageBtn && el.imageInput) {
+      el.imageBtn.addEventListener("click", function () { el.imageInput.click(); });
+      el.imageInput.addEventListener("change", function () {
+        addFiles(el.imageInput.files);
+        el.imageInput.value = "";
+      });
+    }
+
+    bindSelectionMenu();
+
+    el.fileInput.addEventListener("change", function () {
+      addFiles(el.fileInput.files);
+      el.fileInput.value = "";
+    });
+
+    // سحب وإفلات الملفات على مساحة الشات
+    ["dragover", "drop"].forEach(function (type) {
+      el.chat.addEventListener(type, function (ev) {
+        ev.preventDefault();
+        if (type === "drop" && ev.dataTransfer && ev.dataTransfer.files.length) {
+          addFiles(ev.dataTransfer.files);
+        }
+      });
+    });
+
+    el.skillBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (el.skillPicker.hidden) openSkillPicker(); else closeSkillPicker();
+    });
+    document.addEventListener("click", function (ev) {
+      if (!el.skillPicker.hidden && !el.skillPicker.contains(ev.target) && ev.target !== el.skillBtn) {
+        closeSkillPicker();
+      }
+    });
+
+    el.voiceBtn.addEventListener("click", function () {
+      state.ui.readAloud = !state.ui.readAloud;
+      saveUI();
+      updateVoiceButton();
+      if (!state.ui.readAloud) stopSpeak();
+      toast(state.ui.readAloud ? t("readOn") : t("readOff"));
+    });
+
+    $("menuBtn").addEventListener("click", openSidebar);
+    $("sidebarClose").addEventListener("click", closeSidebar);
+    el.scrim.addEventListener("click", closeSidebar);
+    $("newChatBtn").addEventListener("click", function () {
+      state.activeId = null;
+      state.attachments = [];
+      renderAttachStrip();
+      renderChatList();
+      renderMessages();
+      closeSidebar();
+      el.input.focus();
+    });
+
+    $("themeBtn").addEventListener("click", function () {
+      var order = ["auto", "light", "dark"];
+      state.ui.theme = order[(order.indexOf(state.ui.theme) + 1) % order.length];
+      el.html.setAttribute("data-theme", state.ui.theme);
+      saveUI();
+    });
+
+    $("memoryBtn").addEventListener("click", openMemory);
+    el.memoryAdd.addEventListener("click", function () {
+      var fact = el.memoryInput.value.trim();
+      if (!fact) return;
+      addFact(fact);
+      el.memoryInput.value = "";
+      el.memoryInput.focus();
+    });
+    el.memoryInput.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); el.memoryAdd.click(); }
+    });
+    el.memoryClear.addEventListener("click", function () {
+      if (!state.memory.length) return;
+      if (!window.confirm(t("confirmClear"))) return;
+      state.memory = [];
+      saveMemory();
+      renderMemory();
+      toast(t("memoryCleared"));
+    });
+    el.memorySave.addEventListener("click", function () {
+      state.memory = state.memory.filter(function (f) { return String(f.text || "").trim(); })
+        .map(function (f) { return { id: f.id, text: String(f.text).trim().slice(0, 400), ts: f.ts }; });
+      saveMemory();
+      renderMemory();
+      closeMemory();
+      toast(t("memorySaved"));
+    });
+    el.memoryModal.querySelectorAll("[data-close-memory]").forEach(function (n) {
+      n.addEventListener("click", closeMemory);
+    });
+
+    $("skillsBtn").addEventListener("click", openSkills);
+    el.skillsSave.addEventListener("click", saveSkillsFromEditor);
+    el.skillsReset.addEventListener("click", function () {
+      state.skills = window.Skills.reset();
+      openSkills();
+      renderSkillCards();
+      renderSkillButton();
+      toast(t("skillsReset"));
+    });
+    el.skillsModal.querySelectorAll("[data-close-skills]").forEach(function (n) {
+      n.addEventListener("click", closeSkills);
+    });
+
+    $("settingsBtn").addEventListener("click", openSettings);
+    $("settingsBtn2").addEventListener("click", openSettings);
+
+    if (el.onboardLater) el.onboardLater.addEventListener("click", finishOnboard);
+    if (el.tgConnect) el.tgConnect.addEventListener("click", function () {
+      connectTelegram(el.tgPhone, el.tgNote, el.tgConnect);
+    });
+    if (el.tgPhone) el.tgPhone.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); connectTelegram(el.tgPhone, el.tgNote, el.tgConnect); }
+    });
+    if (el.tgConnect2) el.tgConnect2.addEventListener("click", function () {
+      connectTelegram(el.tgPhone2, el.tgNote2, el.tgConnect2);
+    });
+    if (el.tgPhone2) el.tgPhone2.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); connectTelegram(el.tgPhone2, el.tgNote2, el.tgConnect2); }
+    });
+    el.modal.querySelectorAll("[data-close-settings]").forEach(function (n) {
+      n.addEventListener("click", closeSettings);
+    });
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        if (!el.modal.hidden) closeSettings();
+        else if (!el.skillsModal.hidden) closeSkills();
+        else if (!el.memoryModal.hidden) closeMemory();
+        else if (!el.skillPicker.hidden) closeSkillPicker();
+        else closeSidebar();
+      }
+    });
+
+    el.testBtn.addEventListener("click", function () {
+      if (!state.draft) return;
+      var keys = state.draft.keys;
+      var ids = Object.keys(keys).filter(function (k) { return (keys[k] || "").trim(); });
+      if (!ids.length) { setStatus(t("noKey"), "err"); return; }
+
+      el.testBtn.disabled = true;
+      setStatus(t("testing"));
+
+      var i = 0;
+      function next() {
+        if (i >= ids.length) { setStatus(t("testFail"), "err"); el.testBtn.disabled = false; return; }
+        var id = ids[i++];
+        Agent.testKey(id, keys[id].trim()).then(function (r) {
+          if (!r || !r.ok) { next(); return; }
+          setStatus(t("testOk") + (r.sample ? " (" + r.sample + ")" : ""), "ok");
+          el.testBtn.disabled = false;
+        });
+      }
+      next();
+    });
+
+    el.saveBtn.addEventListener("click", function () {
+      if (!state.draft) return;
+      state.settings.keys = (function () {
+        var k = {};
+        Object.keys(P.registry).forEach(function (id) { k[id] = (state.draft.keys[id] || "").trim(); });
+        return k;
+      })();
+      var temp = parseFloat(el.tempInput.value);
+      state.settings.temperature = isNaN(temp) ? 0.7 : Math.min(2, Math.max(0, temp));
+      var mt = parseInt(el.maxTokensInput.value, 10);
+      state.settings.maxTokens = isNaN(mt) ? 4096 : Math.min(65536, Math.max(128, mt));
+      state.settings.brand = (el.brandInput.value || "").trim().slice(0, 24) || "Verity";
+      state.settings.persona = el.personaInput.value || "";
+      saveSettings();
+      closeSettings();
+      applyI18n();
+      toast(t("saved"));
+    });
+  }
+
+  /* ============================================================
+     التشغيل
+     ============================================================ */
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) {}
+  }
+
+  function hideSelMenu() {
+    if (el.selMenu) el.selMenu.hidden = true;
+    state.selection = "";
+  }
+
+  function updateSelMenu() {
+    if (!el.selMenu) return;
+    var sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) { hideSelMenu(); return; }
+    var text = sel.toString().trim();
+    if (text.length < 2) { hideSelMenu(); return; }
+    var node = sel.anchorNode;
+    var host = node && (node.nodeType === 1 ? node : node.parentNode);
+    if (!host || !host.closest || !host.closest(".msg__body")) { hideSelMenu(); return; }
+    var rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) { hideSelMenu(); return; }
+
+    el.selMenu.hidden = false;
+    var mw = el.selMenu.offsetWidth || 92;
+    var mh = el.selMenu.offsetHeight || 32;
+    var left = Math.min(Math.max(8, rect.left + rect.width / 2 - mw / 2), window.innerWidth - mw - 8);
+    var top = rect.top - mh - 8;
+    if (top < 8) top = Math.min(rect.bottom + 8, window.innerHeight - mh - 8);
+    el.selMenu.style.left = left + "px";
+    el.selMenu.style.top = top + "px";
+    state.selection = text;
+  }
+
+  function bindSelectionMenu() {
+    if (!el.selMenu || !el.selCopy) return;
+    var timer = null;
+    document.addEventListener("selectionchange", function () {
+      clearTimeout(timer);
+      timer = setTimeout(updateSelMenu, 140);
+    });
+    document.addEventListener("pointerup", function () { setTimeout(updateSelMenu, 20); });
+    document.addEventListener("touchend", function () { setTimeout(updateSelMenu, 220); });
+    window.addEventListener("scroll", hideSelMenu, true);
+    document.addEventListener("pointerdown", function (ev) {
+      if (el.selMenu.contains(ev.target)) return;
+      hideSelMenu();
+    });
+
+    el.selCopy.addEventListener("click", function () {
+      var text = state.selection || (window.getSelection() ? window.getSelection().toString() : "");
+      if (!text) { hideSelMenu(); return; }
+      var done = function () { hideSelMenu(); toast(t("copied")); };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+      } else {
+        fallbackCopy(text);
+        done();
+      }
+    });
+  }
+
+  function updateBudget() {
+    if (!el.budgetChip) return;
+    var b = Agent.budget();
+    if (!b || b.limit >= 9999) { el.budgetChip.hidden = true; return; }
+    el.budgetChip.hidden = false;
+    el.budgetChip.textContent = t("budgetLeft") + b.left;
+    el.budgetChip.title = "";
+  }
+
+  function renderDeepBtn() {
+    if (!el.deepBtn) return;
+    el.deepBtn.classList.toggle("is-on", !!state.ui.deep);
+    el.deepBtn.setAttribute("aria-pressed", state.ui.deep ? "true" : "false");
+  }
+
+  var LS_WELCOME = "zill.welcome.v1";
+  var LS_ONBOARD = "zill.onboard.v1";
+
+  function lsGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function lsSet(key, val) {
+    try { localStorage.setItem(key, val); } catch (e) {}
+  }
+
+  function maybeWelcome() {
+    var seen = lsGet(LS_WELCOME) === "1";
+    if (!seen && el.welcome) {
+      el.welcome.hidden = false;
+      if (el.welcomeBtn) el.welcomeBtn.focus();
+      return;
+    }
+    if (el.welcome) el.welcome.hidden = true;
+    if (lsGet(LS_ONBOARD) !== "1") showOnboard();
+  }
+
+  function showOnboard() {
+    if (!el.onboard) return;
+    el.onboard.hidden = false;
+    if (el.tgPhone) el.tgPhone.focus();
+    else if (el.onboardLater) el.onboardLater.focus();
+  }
+
+  function dismissWelcome() {
+    lsSet(LS_WELCOME, "1");
+    if (el.welcome) el.welcome.hidden = true;
+    if (lsGet(LS_ONBOARD) !== "1") { showOnboard(); return; }
+    if (el.input) el.input.focus();
+  }
+
+  function finishOnboard() {
+    lsSet(LS_ONBOARD, "1");
+    if (el.onboard) el.onboard.hidden = true;
+    if (el.input) el.input.focus();
+  }
+
+  /* ---------- ربط تليجرام ---------- */
+  function setTgNote(node, text, tone) {
+    if (!node) return;
+    node.textContent = text || "";
+    node.hidden = !text;
+    if (tone) node.setAttribute("data-tone", tone);
+    else node.removeAttribute("data-tone");
+  }
+
+  function normalisePhone(raw) {
+    var v = String(raw || "").replace(/[\s()\-.]/g, "");
+    if (!/^\+?\d{8,16}$/.test(v)) return "";
+    return v.charAt(0) === "+" ? v : "+" + v;
+  }
+
+  function connectTelegram(inputEl, noteEl, btnEl) {
+    var phone = normalisePhone(inputEl ? inputEl.value : "");
+    if (!phone) {
+      setTgNote(noteEl, "Enter your number with the country code, like +20 100 123 4567.", "err");
+      if (inputEl) inputEl.focus();
+      return;
+    }
+    // الرقم بيفضل هنا بس كقيمة ربط معلّقة، ومش بيتحفظ في المتصفح ولا بيتبعت لأي حتة تانية
+    state.telegram.phone = phone;
+    setTgNote(noteEl, "Sending the link request…", "");
+    if (btnEl) btnEl.disabled = true;
+
+    var done = function (res) {
+      if (btnEl) btnEl.disabled = false;
+      if (res && res.ok) {
+        setTgNote(noteEl, "Open Telegram and press Start on the message from Verity.", "ok");
+        return;
+      }
+      if (res && res.reason === "no-server") {
+        setTgNote(noteEl, "The Telegram link turns on once the server is connected. Nothing was sent, and the number stays on this screen only.", "");
+        return;
+      }
+      if (res && res.reason === "network") {
+        setTgNote(noteEl, "Could not reach the server. Check the connection and try again.", "err");
+        return;
+      }
+      setTgNote(noteEl, (res && res.message) || "The link request did not go through. Try again.", "err");
+    };
+
+    if (!window.Server || !window.Server.linkTelegram) { done({ ok: false, reason: "no-server" }); return; }
+    window.Server.linkTelegram(phone).then(done, function () { done({ ok: false, reason: "network" }); });
+  }
+
+  function init() {
+    el.html.setAttribute("data-theme", state.ui.theme);
+    bind();
+    applyI18n();
+    autoGrow();
+    updateSendState();
+    renderDeepBtn();
+    updateBudget();
+    if (el.welcomeBtn) el.welcomeBtn.addEventListener("click", dismissWelcome);
+    maybeWelcome();
+    if (location.hash === "#settings") openSettings();
+    window.addEventListener("hashchange", function () {
+      if (location.hash === "#settings") openSettings();
+    });
+    if (window.speechSynthesis) {
+      window.speechSynthesis.onvoiceschanged = function () { /* بيحمّل الأصوات */ };
+      window.speechSynthesis.getVoices();
+    }
+    if (state.chats.length) {
+      var sorted = state.chats.slice().sort(function (a, b) { return (b.updatedAt || 0) - (a.updatedAt || 0); });
+      state.activeId = sorted[0].id;
+      renderChatList();
+      renderMessages();
+    }
+  }
+
+  init();
+})();
