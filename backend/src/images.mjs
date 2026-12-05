@@ -1,6 +1,6 @@
 // Workers AI shares the account's free neuron budget across text and images.
 export const IMAGE_MODELS=["@cf/black-forest-labs/flux-1-schnell","@cf/bytedance/stable-diffusion-xl-lightning","@cf/stabilityai/stable-diffusion-xl-base-1.0"];
-export function imageModels(env){if(env.FREE_PLAN_CONFIRMED!=="true"||env.FREE_IMAGES_CONFIRMED!=="true"||!env.CF_AI_API_TOKEN||!/^[a-f0-9]{32}$/i.test(env.CF_AI_ACCOUNT_ID||""))return [];return [...new Set(String(env.CF_IMAGE_MODELS||"").split(",").map(x=>x.trim()).filter(x=>IMAGE_MODELS.includes(x)))];}
+export function imageModels(env){if(env.FREE_PLAN_CONFIRMED!=="true"||env.FREE_IMAGES_CONFIRMED!=="true"||env.DISABLE_CLOUDFLARE==="true"||!env.CF_AI_API_TOKEN||!/^[a-f0-9]{32}$/i.test(env.CF_AI_ACCOUNT_ID||""))return [];return [...new Set(String(env.CF_IMAGE_MODELS||"").split(",").map(x=>x.trim()).filter(x=>IMAGE_MODELS.includes(x)))];}
 export function validPrompt(p){return typeof p==="string"&&p.trim().length>=3&&p.length<=1500&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(p);}
 function format(bytes){if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return "image/jpeg";if(bytes[0]===137&&bytes[1]===80&&bytes[2]===78&&bytes[3]===71)return "image/png";return null;}
 export async function generate(env,model,prompt){
