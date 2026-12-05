@@ -89,9 +89,9 @@
       history: "المحادثات",
       settings: "الإعدادات",
       skills: "المهارات",
-      emptyTitle: "ابدأ محادثة",
+      emptyTitle: "إزاي أقدر أساعدك؟",
       emptySub: "ارفع محاضرة أو صور سلايدات، واختار مهارة تذاكر بيها.",
-      placeholder: "اكتب رسالتك…",
+      placeholder: "اسأل Verity…",
       inputLabel: "رسالتك",
       send: "إرسال",
       stop: "إيقاف",
@@ -191,9 +191,9 @@
       history: "Chats",
       settings: "Settings",
       skills: "Skills",
-      emptyTitle: "Start a chat",
+      emptyTitle: "How can I help?",
       emptySub: "Upload a lecture or slide photos, then pick a skill to study with.",
-      placeholder: "Write a message…",
+      placeholder: "Ask Verity…",
       inputLabel: "Your message",
       send: "Send",
       stop: "Stop",
@@ -2395,7 +2395,8 @@
     renderDeepBtn();
     updateBudget();
     if (el.welcomeBtn) el.welcomeBtn.addEventListener("click", dismissWelcome);
-    maybeWelcome();
+    if (el.welcome) el.welcome.hidden = true;
+    if (el.onboard) el.onboard.hidden = true;
     if (location.hash === "#settings") openSettings();
     window.addEventListener("hashchange", function () {
       if (location.hash === "#settings") openSettings();
