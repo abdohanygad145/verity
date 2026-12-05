@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { policy, usage, admit, acquire, release } from "./limits.mjs";
+import { acquire, release } from "./limits.mjs";
+import { allUsage, begin, takeStage, finish } from "./launch.mjs";
 
 // Same-origin staging backend. No third-party credentials are returned to clients.
 // Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
@@ -195,37 +196,54 @@ async function callProvider(p,payload){
  else{const c=j.choices?.[0];complete=c?.finish_reason==="stop";text=typeof c?.message?.content==="string"?c.message.content:"";}
  return {ok:complete&&!!text.trim()&&text.length<=100000,status:complete?200:422,text:text.trim()};
 }
+async function startStudy(req,env,u){
+ sameOrigin(req,env);requireUser(u);
+ if(!providers(env,"balanced",false).length)fail(503,"model_unavailable");
+ const b=await body(req,1024),t=now(),token=random();
+ // Prevent repeated start requests from consuming D1 resources at an unbounded rate.
+ await reserve(env,"operation-start",u.id,12,60);
+ const r=await begin(env.DB,u.id,t,env,b.category,b.files,token,await hash(token));
+ if(!r.ok)fail(r.code==="bad_operation"?400:429,r.code,{retryAt:r.retryAt,category:r.category,usage:await allUsage(env.DB,u.id,t,env)});
+ return json({...r,token,usage:await allUsage(env.DB,u.id,t,env)});
+}
+async function finishStudy(req,env,u){
+ sameOrigin(req,env);requireUser(u);const b=await body(req,1024);
+ if(typeof b.token!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.token))fail(400,"bad_operation");
+ const lease=random();if(!await acquire(env.DB,u.id,now(),lease))fail(409,"request_in_progress");
+ try{await finish(env.DB,u.id,await hash(b.token));return json({ok:true});}
+ finally{await release(env.DB,u.id,lease).catch(()=>{});}
+}
 async function model(req,env,u){
  sameOrigin(req,env);requireUser(u);
- const b=await body(req),payload=modelPayload(b,false),vision=payload.contents.some(m=>m.parts.some(p=>p.inlineData));
+ const b=await body(req);if(typeof b.operation!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.operation))fail(400,"operation_required");
+ const payload=modelPayload(b,false),vision=payload.contents.some(m=>m.parts.some(p=>p.inlineData));
  const list=providers(env,b.tier,vision);
  if(!list.length)fail(503,"model_unavailable");
  if(b.avoidProvider)list.sort((a,c)=>Number(a.id===b.avoidProvider)-Number(c.id===b.avoidProvider));
- const t=now(),token=random(),p=policy(env);
+ const t=now(),token=random();
  if(!await acquire(env.DB,u.id,t,token))fail(429,"request_in_progress",{retryAt:t+5});
  try{
-  const current=await usage(env.DB,u.id,t,p);
-  if(current.retryAt)fail(429,"user_limit",{usage:current,retryAt:current.retryAt});
-  let charged=null,attempted=false,retryAt=t+60,globalFull=false;
+  const stage=await takeStage(env.DB,u.id,await hash(b.operation),t);
+  if(!stage)fail(429,"operation_expired",{retryAt:t+1});
+  let attempted=false,retryAt=t+60,globalFull=false;
   for(const provider of list.slice(0,3)){
    try{await reserve(env,"provider-minute",provider.id,provider.rpm,60);await reserve(env,"provider-day",provider.id,provider.day);}
    catch(e){if(e.status===429){retryAt=Math.max(retryAt,e.details?.retryAt||t+60);continue;}throw e;}
    try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,1000));}
    catch(e){if(e.status===429){globalFull=true;retryAt=e.details?.retryAt||((Math.floor(t/86400)+1)*86400);break;}throw e;}
-   if(!charged){charged=await admit(env.DB,u.id,now(),p);if(!charged.ok)fail(429,"user_limit",{usage:charged.usage,retryAt:charged.usage.retryAt});}
    attempted=true;
    let result;try{result=await callProvider(provider,payload);}catch(_){continue;}
-   if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[],usage:charged.usage});
+   if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[]});
    // Do not bypass a refusal or content policy by switching providers.
-   if(![429,500,502,503,504,401,403,404].includes(result.status))fail(422,"incomplete_answer",{usage:charged.usage});
+   if(![429,500,502,503,504,401,403,404].includes(result.status))fail(422,"incomplete_answer");
   }
-  fail(429,globalFull?"service_daily_limit":attempted?"providers_busy":"service_busy",{retryAt,usage:charged?.usage||current});
+  fail(429,globalFull?"service_daily_limit":attempted?"providers_busy":"service_busy",{retryAt});
  }finally{await release(env.DB,u.id,token).catch(()=>{});}
 }
 const medicalSites="(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
 async function search(req,env,u){
  sameOrigin(req,env);requireUser(u);if(env.FREE_SEARCH_CONFIRMED!=="true"||!env.SERPER_API_KEY)fail(503,"search_unavailable");
- const b=await body(req,4096);if(typeof b.q!=="string"||b.q.length<3||b.q.length>200||/@|https?:\/\/|\b\d{7,}\b/i.test(b.q))fail(400,"bad_query");
+ const b=await body(req,4096);if(typeof b.operation!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.operation)||!await env.DB.prepare("SELECT 1 AS ok FROM study_operations WHERE user_id=? AND token_hash=? AND expires>?").bind(u.id,await hash(b.operation),now()).first())fail(403,"operation_required");if(typeof b.q!=="string"||b.q.length<3||b.q.length>200||/@|https?:\/\/|\b\d{7,}\b/i.test(b.q))fail(400,"bad_query");
  await reserve(env,"search-user",u.id,30);await reserve(env,"search-global","all",200);
  const r=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"Content-Type":"application/json","X-API-KEY":env.SERPER_API_KEY},body:JSON.stringify({q:b.q+(b.medical?" "+medicalSites:""),num:8}),signal:AbortSignal.timeout(12000),redirect:"error"});
  if(!r.ok)fail(503,"search_unavailable");const j=await r.json();
@@ -253,13 +271,17 @@ async function route(req,env){
  if(p==="/api/auth/config"&&m==="GET")return json({email:firebaseReady(env),apiKey:firebaseReady(env)?env.FIREBASE_WEB_API_KEY:null,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)});
  if(p==="/api/auth/exchange"&&m==="POST")return emailSession(req,env);
  const u=await session(req,env);
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
- if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await usage(env.DB,u.id,now(),policy(env)));}
+ const accountScope=u?await hash("verity-local:"+u.id):null;
+ if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
+ if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await allUsage(env.DB,u.id,now(),env));}
+ if(p==="/api/study/start"&&m==="POST")return startStudy(req,env,u);
+ if(p==="/api/study/finish"&&m==="POST")return finishStudy(req,env,u);
  if(p==="/api/logout"&&m==="POST"){sameOrigin(req,env);if(u)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(u.token_hash).run();return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/workspace")return workspace(req,env,u);
  if(p==="/api/model"&&m==="POST")return model(req,env,u);
- if(p==="/api/chat"&&m==="POST")return model(req,env,u,true);
+ if(p==="/api/chat"&&m==="POST")fail(410,"use_study_operation");
  if(p==="/api/search"&&m==="POST")return search(req,env,u);
  if(p==="/api/feedback"&&m==="POST"){sameOrigin(req,env);requireUser(u);const b=await body(req,1024);if(!["incorrect","unsupported_source","unclear","other"].includes(b.category))fail(400,"bad_feedback");await reserve(env,"feedback",u.id,20);await env.DB.prepare("INSERT INTO feedback(id,user_id,category,created) VALUES(?,?,?,?)").bind(random(),u.id,b.category,now()).run();return json({ok:true});}
  fail(404,"not_found");
@@ -267,5 +289,5 @@ async function route(req,env){
 export { modelPayload, seal, openWorkspace, reserve, sameOrigin, body };
 export default {
  async fetch(req,env){try{return await route(req,env);}catch(e){const status=Number.isInteger(e.status)&&e.status>=400&&e.status<=599?e.status:500;return json({error:status===500?"internal_error":e.message,...(status!==500&&e.details?e.details:{})},status,e.details?.retryAt?{"Retry-After":String(Math.max(1,e.details.retryAt-now()))}:{});}},
- async scheduled(_event,env,ctx){const cutoff=now();ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff)]));}
+ async scheduled(_event,env,ctx){const cutoff=now();ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff),env.DB.prepare("DELETE FROM study_operations WHERE expires<=?").bind(cutoff)]));}
 };
