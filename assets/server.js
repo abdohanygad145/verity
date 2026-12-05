@@ -3,10 +3,11 @@
  "use strict";
  var legacy="https://verity.verity-study.workers.dev";
  var caps=null;
+ var legacyAllowed=!!(global.location&&global.location.hostname==="abdohanygad145.github.io");
  // Only activate the new API when the current origin is actually serving it.
  function advanced(){return !!(caps&&caps.authenticated&&caps.advanced);}
  function canSearch(){return !!(caps&&caps.authenticated&&caps.search);}
- function configured(){return !caps||!!(caps.guest||advanced());}
+ function configured(){return caps?!!(caps.guest||advanced()):legacyAllowed;}
  function request(base,path,method,body,signal,timeout){
    var ctl=new AbortController(),cancel=function(){ctl.abort();};
    if(signal&&signal.aborted)return Promise.resolve({ok:false,code:"aborted"});
@@ -31,6 +32,7 @@
    });
  }
  function chat(o){
+   if(!configured())return Promise.resolve({ok:false,code:"sign_in_required"});
    o=o||{};var body={messages:(o.messages||[]).map(function(m){return {role:m.role,content:String(m.content||"")};}),mode:o.mode||"auto",lang:o.lang||"ar",search:o.search,temperature:o.temperature,maxTokens:o.maxTokens};
    return request(caps?"":legacy,"/api/chat","POST",body,o.signal).then(function(r){
      if(!r.ok)return r;var d=r.data;
