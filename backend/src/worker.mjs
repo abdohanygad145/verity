@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { policy, usage, admit, acquire, release } from "./limits.mjs";
 
 // Same-origin staging backend. No third-party credentials are returned to clients.
 // Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
@@ -9,7 +10,7 @@ const MAX_BODY = 2 * 1024 * 1024, MAX_WORKSPACE = 480 * 1024;
 const AUTH_SECONDS = 24 * 60 * 60;
 const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov https://verity.verity-study.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 function now(){return Math.floor(Date.now()/1000);}
-function fail(status,code){const e=Error(code);e.status=status;throw e;}
+function fail(status,code,details){const e=Error(code);e.status=status;e.details=details;throw e;}
 function b64(data){let s="";for(let i=0;i<data.length;i+=16384)s+=String.fromCharCode(...data.subarray(i,i+16384));return btoa(s);}
 function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
 function b64url(data){return b64(data).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
@@ -53,7 +54,7 @@ async function ipId(req,env){
 async function reserve(env,kind,id,limit,period=86400){
  const time=now(),window=Math.floor(time/period),bucket=kind+":"+window+":"+id;
  const row=await env.DB.prepare("INSERT INTO quota(bucket,used,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET used=used+1 WHERE used<? RETURNING used").bind(bucket,(window+1)*period+3600,limit).first();
- if(!row)fail(429,"daily_limit");return row.used;
+ if(!row)fail(429,"daily_limit",{retryAt:(window+1)*period});return row.used;
 }
 async function login(req,env){
  if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET)fail(503,"sign_in_unavailable");
@@ -130,27 +131,62 @@ function modelPayload(b,guest){
  const temperature=typeof b.temperature==="number"&&Number.isFinite(b.temperature)?Math.min(1,Math.max(0,b.temperature)):0.2;
  return {contents,systemInstruction:{parts:[{text:"Educational study assistant. Do not fabricate sources or claim verification without evidence. No individualized medical diagnosis or treatment. "+(guest?"":system)}]},generationConfig:{temperature,maxOutputTokens}};
 }
-async function model(req,env,u,legacy=false){
- sameOrigin(req,env);
- if(!u&&(!legacy||env.ALLOW_GUEST!=="true"))fail(401,"sign_in_required");
- const b=await body(req),guest=!u,payload=modelPayload(b,guest);
- const modelName=(!guest&&b.tier==="deep"&&env.GEMINI_MODEL_DEEP)||env.GEMINI_MODEL;
- if(typeof modelName!=="string"||!/^gemini-[A-Za-z0-9._-]+$/.test(modelName))fail(503,"model_unavailable");
- const keys=[env.GEMINI_API_KEY,env.GEMINI_API_KEY_BACKUP].filter(k=>typeof k==="string"&&k.length>10);
- if(!keys.length)fail(503,"model_unavailable");
- const id=u?u.id:"guest:"+await ipId(req,env);
- for(let i=0;i<keys.length;i++){
-   await reserve(env,"model-user",id,guest?5:bounded(env.USER_DAILY_CALLS,40,1,1000));
-   await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,200,1,100000));
-   let res;try{res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(modelName)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":keys[i]},body:JSON.stringify(payload),signal:AbortSignal.timeout(45000),redirect:"error"});}catch(_){if(i+1<keys.length)continue;fail(503,"model_unavailable");}
-   if(!res.ok){if((res.status===429||res.status>=500)&&i+1<keys.length)continue;fail(res.status===429?429:503,res.status===429?"daily_limit":"model_unavailable");}
-   const j=await res.json(),candidate=j.candidates?.[0];
-   if(candidate?.finishReason!=="STOP")fail(502,"incomplete_answer");
-   const text=(candidate.content?.parts||[]).filter(p=>!p.thought&&typeof p.text==="string").map(p=>p.text).join("").trim();
-   if(!text||text.length>100000)fail(502,"empty_answer");
-   return json({text,guest,deep:false,provider:"server-gemini",model:modelName,sources:[]});
+// Explicit free-plan opt-in per provider. No paid fallback, no automatic key creation.
+function providers(env,tier,vision){
+ const allowed=new Set(String(env.FREE_PROVIDERS||"").split(",").map(x=>x.trim()));
+ const list=[];
+ const gemini=tier==="deep"?(env.GEMINI_MODEL_DEEP||env.GEMINI_MODEL):env.GEMINI_MODEL;
+ if(allowed.has("gemini")&&env.GEMINI_API_KEY&&/^gemini-[A-Za-z0-9._-]+$/.test(gemini||""))
+   list.push({id:"gemini",model:gemini,key:env.GEMINI_API_KEY,day:bounded(env.GEMINI_DAILY_CALLS,60,1,1000),rpm:bounded(env.GEMINI_RPM,5,1,30)});
+ if(!vision&&allowed.has("groq")&&env.GROQ_API_KEY)
+   list.push({id:"groq",model:"openai/gpt-oss-120b",key:env.GROQ_API_KEY,day:bounded(env.GROQ_DAILY_CALLS,100,1,1000),rpm:bounded(env.GROQ_RPM,8,1,30)});
+ if(!vision&&allowed.has("openrouter")&&env.OPENROUTER_API_KEY&&/^[\w.-]+\/[\w.-]+:free$/.test(env.OPENROUTER_MODEL||""))
+   list.push({id:"openrouter",model:env.OPENROUTER_MODEL,key:env.OPENROUTER_API_KEY,day:bounded(env.OPENROUTER_DAILY_CALLS,30,1,50),rpm:bounded(env.OPENROUTER_RPM,4,1,20)});
+ if(tier==="deep"&&!vision)list.sort((a,b)=>(a.id==="groq"?0:a.id==="gemini"?1:2)-(b.id==="groq"?0:b.id==="gemini"?1:2));
+ return list;
+}
+async function callProvider(p,payload){
+ let endpoint,body,headers={"Content-Type":"application/json"};
+ if(p.id==="gemini"){endpoint="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(p.model)+":generateContent";headers["x-goog-api-key"]=p.key;body=payload;}
+ else{
+  endpoint=p.id==="groq"?"https://api.groq.com/openai/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
+  headers.Authorization="Bearer "+p.key;
+  body={model:p.model,messages:[{role:"system",content:payload.systemInstruction.parts[0].text},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(x=>x.text||"").join("\n")}))],temperature:payload.generationConfig.temperature,max_completion_tokens:Math.min(8192,payload.generationConfig.maxOutputTokens)};
+  if(p.id==="openrouter"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;body.provider={allow_fallbacks:false,max_price:{prompt:0,completion:0,request:0,image:0}};}
  }
- fail(503,"model_unavailable");
+ const res=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify(body),signal:AbortSignal.timeout(35000),redirect:"error"});
+ if(!res.ok)return {ok:false,status:res.status};
+ const j=await res.json();let text="",complete=false;
+ if(p.id==="gemini"){const c=j.candidates?.[0];complete=c?.finishReason==="STOP";text=(c?.content?.parts||[]).filter(x=>!x.thought&&typeof x.text==="string").map(x=>x.text).join("");}
+ else{const c=j.choices?.[0];complete=c?.finish_reason==="stop";text=typeof c?.message?.content==="string"?c.message.content:"";}
+ return {ok:complete&&!!text.trim()&&text.length<=100000,status:complete?200:422,text:text.trim()};
+}
+async function model(req,env,u){
+ sameOrigin(req,env);requireUser(u);
+ const b=await body(req),payload=modelPayload(b,false),vision=payload.contents.some(m=>m.parts.some(p=>p.inlineData));
+ const list=providers(env,b.tier,vision);
+ if(!list.length)fail(503,"model_unavailable");
+ if(b.avoidProvider)list.sort((a,c)=>Number(a.id===b.avoidProvider)-Number(c.id===b.avoidProvider));
+ const t=now(),token=random(),p=policy(env);
+ if(!await acquire(env.DB,u.id,t,token))fail(429,"request_in_progress",{retryAt:t+5});
+ try{
+  const current=await usage(env.DB,u.id,t,p);
+  if(current.retryAt)fail(429,"user_limit",{usage:current,retryAt:current.retryAt});
+  let charged=null,attempted=false,retryAt=t+60,globalFull=false;
+  for(const provider of list.slice(0,3)){
+   try{await reserve(env,"provider-minute",provider.id,provider.rpm,60);await reserve(env,"provider-day",provider.id,provider.day);}
+   catch(e){if(e.status===429){retryAt=Math.max(retryAt,e.details?.retryAt||t+60);continue;}throw e;}
+   try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,1000));}
+   catch(e){if(e.status===429){globalFull=true;retryAt=e.details?.retryAt||((Math.floor(t/86400)+1)*86400);break;}throw e;}
+   if(!charged){charged=await admit(env.DB,u.id,now(),p);if(!charged.ok)fail(429,"user_limit",{usage:charged.usage,retryAt:charged.usage.retryAt});}
+   attempted=true;
+   let result;try{result=await callProvider(provider,payload);}catch(_){continue;}
+   if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[],usage:charged.usage});
+   // Do not bypass a refusal or content policy by switching providers.
+   if(![429,500,502,503,504,401,403,404].includes(result.status))fail(422,"incomplete_answer",{usage:charged.usage});
+  }
+  fail(429,globalFull?"service_daily_limit":attempted?"providers_busy":"service_busy",{retryAt,usage:charged?.usage||current});
+ }finally{await release(env.DB,u.id,token).catch(()=>{});}
 }
 const medicalSites="(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
 async function search(req,env,u){
@@ -169,11 +205,13 @@ async function route(req,env){
  if(p==="/auth/callback"&&m==="GET")return callback(req,env,url);
  if(!p.startsWith("/api/")){
    if(p.startsWith("/auth/"))fail(404,"not_found");
+   if(["/","/index.html","/dashboard.html"].includes(p)&&!await session(req,env))return redirect(env.APP_ORIGIN+"/login.html");
    if(!["GET","HEAD"].includes(m))fail(405,"method_not_allowed");
    return protect(await env.ASSETS.fetch(req),false);
  }
  const u=await session(req,env);
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,advanced:!!(u&&env.GEMINI_API_KEY&&env.GEMINI_MODEL),search:!!(u&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:env.ALLOW_GUEST==="true"});
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
+ if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await usage(env.DB,u.id,now(),policy(env)));}
  if(p==="/api/logout"&&m==="POST"){sameOrigin(req,env);if(u)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(u.token_hash).run();return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/workspace")return workspace(req,env,u);
@@ -185,6 +223,6 @@ async function route(req,env){
 }
 export { modelPayload, seal, openWorkspace, reserve, sameOrigin, body };
 export default {
- async fetch(req,env){try{return await route(req,env);}catch(e){const status=Number.isInteger(e.status)&&e.status>=400&&e.status<=599?e.status:500;return json({error:status===500?"internal_error":e.message},status);}},
- async scheduled(_event,env,ctx){const cutoff=now();ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff)]));}
+ async fetch(req,env){try{return await route(req,env);}catch(e){const status=Number.isInteger(e.status)&&e.status>=400&&e.status<=599?e.status:500;return json({error:status===500?"internal_error":e.message,...(status!==500&&e.details?e.details:{})},status,e.details?.retryAt?{"Retry-After":String(Math.max(1,e.details.retryAt-now()))}:{});}},
+ async scheduled(_event,env,ctx){const cutoff=now();ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff)]));}
 };
