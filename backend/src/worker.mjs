@@ -382,6 +382,10 @@ async function imageRoute(req,env,u){
 }
 async function adminRoute(req,env,u,p){
  if(!isOwner(u,env))fail(404,"not_found");
+ if(p==="/api/admin/readiness"&&req.method==="GET"){
+ const keys=["GEMINI_API_KEY","GROQ_API_KEY","OPENROUTER_API_KEY","CF_AI_API_TOKEN","CF_AI_ACCOUNT_ID","GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","FIREBASE_PROJECT_ID","FIREBASE_WEB_API_KEY","DATA_KEY_V1","QUOTA_SECRET","ADMIN_USER_ID","SUPPORT_EMAIL","SUPPORT_FROM"];
+ return json({configured:Object.fromEntries(keys.map(k=>[k,typeof env[k]==="string"&&!!env[k].trim()&&!env[k].includes("REPLACE_WITH")])),freePlanAttested:env.FREE_PLAN_CONFIRMED==="true",emailAuthConfigured:firebaseReady(env),imageCandidates:imageModels(env),mailBindingConfigured:!!env.SUPPORT_MAIL?.send,providerInventory:publicInventory(env),origin:env.APP_ORIGIN});
+ }
  if(p==="/api/admin/support"&&req.method==="GET"){
  const rows=await env.DB.prepare("SELECT id,key_version,iv,ciphertext,created,mail_status FROM support_tickets ORDER BY created DESC LIMIT 30").all(),tickets=[];
  for(const row of rows.results||[]){tickets.push({id:row.id,created:row.created,mailStatus:row.mail_status,...await openWorkspace(env,"support:"+row.id,{...row,revision:1})});}
