@@ -67,25 +67,22 @@ A question that asks for something outside your files, something current, a pric
 
 ## Thinking modes
 
-A short question is one fast call. A long question, a question with numbers or arithmetic, a research request, or the **Deep think** toggle runs three steps:
+Most questions are answered in one call. **Deep think** adds a planning step before the draft, so a hard answer costs two calls in total and never more. Nothing else adds a hidden call: web search is free and keyless and never triggers a model call of its own.
 
-1. **Plan** works out what is being asked and what needs checking.
-2. **Draft** writes the answer, with web search when the question is factual or current, and lists its sources as links.
-3. **Review** attacks the draft: checks every factual claim and recomputes every number from scratch. You never see the review, only the corrected answer.
-
-Deep answers cost three requests, so a small counter in the top bar shows what is left today. When it runs out, the app falls back to single calls.
+The reasoning line above an answer shows how many calls it took ("Thought for 6s · 1 call"), and a small counter in the top bar shows how many calls this browser has used today.
 
 ---
 
 ## Skills
 
-Five presets, editable in the **Skills** screen:
+Six presets, editable in the **Skills** screen:
 
 - **Study**: explains from your material and quizzes you.
 - **Research**: structured research with sources and a confidence level.
 - **Flashcards**: question and answer pairs ready to paste into Anki.
 - **Exam**: a full exam with model answers and marks.
 - **My Files**: answers only from the files you uploaded, cites file and page, and says plainly when something is not in them.
+- **Clinical**: thinks a case through out loud, then gives the answer.
 
 ---
 
