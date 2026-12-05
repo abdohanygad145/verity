@@ -2575,7 +2575,7 @@
     el.html.setAttribute("data-theme", state.ui.theme);
     bind();
     bindLearning();
-    if(window.VerityStorage&&window.VerityStorage.hosted){document.querySelectorAll('a[href="dashboard.html"]').forEach(function(link){link.addEventListener("click",async function(e){e.preventDefault();if(state.streaming)return toast("Finish the current answer first.");if(window.VerityStorage.temporary())return toast("Use an encrypted workspace to retain dashboard history across pages.");flushChats();if(await window.VerityStorage.flush())location.href="dashboard.html";});});}
+    if(window.VerityStorage&&window.VerityStorage.hosted){document.querySelectorAll('a[href="dashboard.html"],a[href="ocr.html"]').forEach(function(link){link.addEventListener("click",async function(e){e.preventDefault();if(state.streaming)return toast("Finish the current answer first.");if(window.VerityStorage.temporary())return toast("Use an encrypted workspace to retain dashboard history across pages.");flushChats();if(await window.VerityStorage.flush())location.href=link.getAttribute("href");});});}
     Promise.all(hydrationJobs).finally(function(){hydrating=false;updateSendState();});
     if("serviceWorker" in navigator && location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(function(){});
     var practice=new URLSearchParams(location.search).get("practice");
