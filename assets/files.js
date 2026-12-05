@@ -69,6 +69,77 @@
     });
   }
 
+  // ترتيب نص الصفحة: سطر ورا سطر من فوق لتحت، وجوه السطر من اليمين للشمال
+  // لو السطر عربي، ومن الشمال لليمين لو إنجليزي. و NFKC بيظبط أشكال الحروف العربية.
+  function pageText(tc) {
+    var items = ((tc && tc.items) || []).map(function (it) {
+      var tr = it.transform || [1, 0, 0, 1, 0, 0];
+      return { s: it.str, x: tr[4], y: tr[5] };
+    }).filter(function (i) { return i.s && i.s.trim(); });
+    if (!items.length) return "";
+    var lines = [];
+    items.forEach(function (it) {
+      var line = null;
+      for (var i = 0; i < lines.length; i++) {
+        if (Math.abs(lines[i].y - it.y) <= 2.5) { line = lines[i]; break; }
+      }
+      if (!line) { line = { y: it.y, items: [] }; lines.push(line); }
+      line.items.push(it);
+    });
+    lines.sort(function (a, b) { return b.y - a.y; });
+    return lines.map(function (l) {
+      var probe = l.items.map(function (i) { return i.s; }).join(" ");
+      var rtl = /[\u0600-\u06FF]/.test(probe);
+      l.items.sort(function (a, b) { return rtl ? b.x - a.x : a.x - b.x; });
+      return l.items.map(function (i) { return i.s; }).join(" ").replace(/\s+/g, " ").trim();
+    }).filter(Boolean).join("\n");
+  }
+
+  function nfkc(s) {
+    var t = String(s || "");
+    try { return t.normalize("NFKC"); } catch (e) { return t; }
+  }
+
+  /* ---------- تخزين النص الكامل في IndexedDB (localStorage بيفضل معاينة) ---------- */
+  var DB_NAME = "verity-files";
+  var DB_STORE = "texts";
+  function openDb() {
+    return new Promise(function (resolve, reject) {
+      if (!global.indexedDB) return reject(new Error("no idb"));
+      var req = global.indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error || new Error("idb")); };
+    });
+  }
+
+  function saveFullText(id, text) {
+    if (!id || !text) return Promise.resolve(false);
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(DB_STORE, "readwrite");
+        tx.objectStore(DB_STORE).put(String(text), id);
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    }).catch(function () { return false; });
+  }
+
+  function loadFullText(id) {
+    if (!id) return Promise.resolve("");
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(DB_STORE, "readonly");
+        var rq = tx.objectStore(DB_STORE).get(id);
+        rq.onsuccess = function () { resolve(rq.result || ""); };
+        rq.onerror = function () { reject(rq.error); };
+      });
+    }).catch(function () { return ""; });
+  }
+
   /* ---------- ZIP (للـDOCX) ---------- */
   function findEOCD(dv) {
     var max = dv.byteLength - 22;
@@ -136,7 +207,7 @@
   }
 
   /* ---------- PDF ---------- */
-  function extractPdf(buffer) {
+  function extractPdf(buffer, opts) {
     var lib = global.pdfjsLib;
     if (!lib) return Promise.reject(new Error("pdf lib missing"));
     lib.GlobalWorkerOptions.workerSrc = "assets/vendor/pdf.worker.min.js";
@@ -145,7 +216,8 @@
     return lib.getDocument({ data: new Uint8Array(buffer) }).promise
       .then(function (d) {
         doc = d;
-        var pages = Math.min(d.numPages, MAX_PDF_SCAN_PAGES);
+        var limit = (opts && opts.maxPages) || MAX_PDF_SCAN_PAGES;
+        var pages = Math.min(d.numPages, limit);
         var texts = [];
         var chain = Promise.resolve();
         for (var p = 1; p <= pages; p++) {
@@ -153,8 +225,7 @@
             chain = chain.then(function () {
               return doc.getPage(pageNo).then(function (page) {
                 return page.getTextContent().then(function (tc) {
-                  var line = tc.items.map(function (it) { return it.str; }).join(" ");
-                  texts.push(line);
+                  texts.push(nfkc(pageText(tc)));
                 });
               });
             });
@@ -162,9 +233,16 @@
         }
         return chain.then(function () {
           var text = texts.map(function (t, i) { return "[Page " + (i + 1) + "]\n" + t; }).join("\n\n").replace(/[ \t]{2,}/g, " ").trim();
+          var lowText = texts.filter(function (t) { return t.replace(/\s/g, "").length < 20; }).length;
+          var info = {
+            pages: d.numPages,
+            pagesRead: pages,
+            truncated: d.numPages > pages,
+            lowTextPages: lowText
+          };
           var enough = text.length > Math.max(120, 60 * pages);
           if (enough) {
-            return { text: text, pages: d.numPages, images: [] };
+            return { text: text, pages: d.numPages, pagesRead: pages, truncated: info.truncated, lowTextPages: lowText, images: [] };
           }
           // صفحات مش فيها نص (سكان) → نبعتها صور للموديل اللي بيقرا صور
           var imgs = [];
@@ -189,7 +267,7 @@
             })(i);
           }
           return imgChain.then(function () {
-            return { text: text, pages: d.numPages, images: imgs };
+            return { text: text, pages: d.numPages, pagesRead: pages, truncated: info.truncated, lowTextPages: lowText, images: imgs };
           });
         });
       })
@@ -200,7 +278,7 @@
   }
 
   /* ---------- الواجهة ---------- */
-  function extract(file) {
+  function extract(file, opts) {
     var name = file.name || "ملف";
     var lower = name.toLowerCase();
     var base = {
@@ -222,7 +300,7 @@
 
     if (/\.pdf$/.test(lower) || file.type === "application/pdf") {
       return readAsArrayBuffer(file).then(function (buf) {
-        return extractPdf(buf).then(function (r) {
+        return extractPdf(buf, opts).then(function (r) {
           if (r.images && r.images.length) {
             base.kind = "image";
             base.dataUrl = r.images[0];
@@ -232,8 +310,11 @@
           } else {
             base.kind = "text";
             base.text = (r.text || "").slice(0, MAX_TEXT_CHARS);
-            base.pages = r.pages;
           }
+          base.pages = r.pages;
+          base.pagesRead = r.pagesRead;
+          base.truncated = !!r.truncated;
+          base.lowTextPages = r.lowTextPages || 0;
           return base;
         });
       });
@@ -265,6 +346,8 @@
   }
 
   global.Files = {
+    saveFullText: saveFullText,
+    loadFullText: loadFullText,
     extract: extract,
     MAX_TEXT_CHARS: MAX_TEXT_CHARS
   };
