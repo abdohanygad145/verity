@@ -491,13 +491,16 @@
         messages: c.messages.map(function (m) {
           return {
             id: m.id, role: m.role, content: m.content, tool: m.tool || null,
-            skill: m.skill || null, error: m.error || null, ts: m.ts,
+            skill: m.skill || null, error: m.error || null, errorText: m.errorText || "", ts: m.ts,
+            savedFact: m.savedFact || null, calls: m.calls == null ? null : m.calls,
+            interrupted: !!(m.interrupted || m.streaming),
+            reasoning: m.reasoning ? { steps: (m.reasoning.steps || []).map(function (st) { return { kind: st.kind, text: st.kind === "plan" || st.kind === "draft" ? "" : String(st.text || "").slice(0, 2000) }; }), calls: m.reasoning.calls, ms: m.reasoning.ms, live: false } : null,
             attachments: (m.attachments || []).map(function (a) {
               return {
                 id: a.id, name: a.name, kind: a.kind, mime: a.mime, size: a.size,
                 pages: a.pages || null, note: a.note || null,
                 pagesRead: a.pagesRead || null, truncated: !!a.truncated, lowTextPages: a.lowTextPages || 0,
-                fullText: !!(a.text && a.text.length > PERSIST_TEXT_CHARS),
+                fullText: !!(a.fullText || (a.text && a.text.length > PERSIST_TEXT_CHARS)),
                 text: a.text ? a.text.slice(0, PERSIST_TEXT_CHARS) : ""
               };
             })
@@ -552,11 +555,16 @@
   }
 
   var saveTimer = null;
+  function flushChats() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    if (!writeJSON(LS_CHATS, sanitizedChats())) toast(state.ui.lang === "ar" ? "تعذّر حفظ المحادثات على الجهاز. احتفظ بنسخة من الردود المهمة." : "Chat storage failed. Copy important replies before leaving.");
+  }
   function saveChats() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () { writeJSON(LS_CHATS, sanitizedChats()); }, 250);
+    saveTimer = setTimeout(flushChats, 250);
   }
-  function saveSettings() { writeJSON(LS_SETTINGS, state.settings); }
+  function saveSettings() { if (!writeJSON(LS_SETTINGS, state.settings)) toast(state.ui.lang === "ar" ? "تعذّر حفظ الإعدادات." : "Settings could not be saved."); }
   function saveUI() { writeJSON(LS_UI, state.ui); }
 
   /* ============================================================
@@ -1164,7 +1172,13 @@
 
     main.appendChild(meta);
 
-    if (msg.error) {
+    if (msg.interrupted) {
+      var notice = document.createElement("div");
+      notice.className = "msg__error";
+      notice.textContent = state.ui.lang === "ar" ? "توقف الرد قبل اكتماله." : "Response stopped before completion.";
+      main.appendChild(notice);
+    }
+    if (false && msg.error) {
       var errBox = document.createElement("div");
       errBox.className = "msg__error";
       var map = {
@@ -1179,7 +1193,7 @@
       main.appendChild(errBox);
     }
 
-    var hasPlan = !!(msg.reasoning && (msg.reasoning.plan || msg.reasoning.draft));
+    var hasPlan = !!(msg.reasoning && ((msg.reasoning.steps || []).some(function (st) { return st.kind === "plan"; }) || msg.reasoning.plan));
     var hasSteps = !!(msg.reasoning && msg.reasoning.steps && msg.reasoning.steps.length);
     if (msg.reasoning && (hasPlan || hasSteps)) {
       var det = document.createElement("details");
@@ -1189,8 +1203,8 @@
       var firstKind = (msg.reasoning.steps && msg.reasoning.steps[0] && msg.reasoning.steps[0].kind) || "search";
       var line = msg.reasoning.live
         ? t("thinkingStep")
-        : (hasPlan ? t("thoughtFor") + " " + secs + "s" : (firstKind === "browse" ? "Opened the page" : t("searchedWeb")));
-      line += " · " + callLabel(msg.reasoning.calls || 2);
+        : (hasPlan ? (state.ui.lang === "ar" ? "خطوات المعالجة · " : "Processing steps · ") + secs + "s" : (firstKind === "browse" ? "Opened the page" : t("searchedWeb")));
+      if (typeof msg.reasoning.calls === "number") line += " · " + callLabel(msg.reasoning.calls);
       sum.innerHTML = '<svg class="reason__chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>' +
         "<span>" + escapeHtml(line) + "</span>";
       det.appendChild(sum);
@@ -1208,7 +1222,7 @@
           : (st.kind === "browse" ? "Opened the page" : "")));
         var cls = "reason__step" + (st.kind === "search" || st.kind === "browse" ? " reason__step--search" : "");
         return '<div class="' + cls + '"><span class="reason__label">' + escapeHtml(label) + '</span><div class="reason__text">' +
-          escapeHtml(st.text || "") + "</div></div>";
+          escapeHtml(st.kind === "plan" ? (state.ui.lang === "ar" ? "تم إعداد خطة للإجابة." : "An answer plan was generated.") : st.kind === "draft" ? (state.ui.lang === "ar" ? "تم إعداد مسودة." : "A draft was generated.") : (st.text || "")) + "</div></div>";
       }).join("");
       fixBidi(inner);
       det.appendChild(inner);
@@ -1224,10 +1238,10 @@
 
     main.appendChild(bodyEl);
 
-    if (msg.error) {
+    if (msg.error || msg.interrupted) {
       var err = document.createElement("div");
       err.className = "msg__error";
-      err.textContent = errorText(msg.error);
+      err.textContent = msg.interrupted ? "" : (msg.errorText || errorText(msg.error));
       var retry = document.createElement("button");
       retry.type = "button";
       retry.textContent = t("retry");
@@ -1398,13 +1412,13 @@
   function updateSendState() {
     var noKey = !hasAnyKey();
     var guest = applyGuestState();
-    if (el.input) el.input.placeholder = noKey ? "Paste a free Gemini or Groq key to start" : t("placeholder");
+    if (el.input) el.input.placeholder = noKey && !(window.Server && Server.configured()) ? (state.ui.lang === "ar" ? "أضف مفتاح API للبدء" : "Add an API key to start") : t("placeholder");
     if (el.form) el.form.classList.toggle("is-nokey", noKey && !(window.Server && Server.configured && Server.configured()));
     if (el.hint && guest) el.hint.textContent = "Guest mode: one answer per question, no files. Add a personal key in Settings for Deep think, files and higher limits.";
     else if (el.hint && !guest) el.hint.textContent = t("hint");
     var hasText = el.input.value.trim().length > 0;
     var hasFiles = state.attachments.length > 0;
-    el.sendBtn.disabled = state.streaming || (!hasText && !hasFiles);
+    el.sendBtn.disabled = state.streaming || (!hasText && !hasFiles) || state.attachments.some(function (a) { return a.kind === "pending"; });
     el.stopBtn.hidden = !state.streaming;
     el.input.setAttribute("aria-busy", state.streaming ? "true" : "false");
   }
@@ -1430,8 +1444,9 @@
     });
   }
 
-  function send(text, toolId) {
+  function send(text, toolId, retrying) {
     if (state.streaming) return;
+    if (state.attachments.some(function (a) { return a.kind === "pending"; })) { toast(state.ui.lang === "ar" ? "انتظر انتهاء قراءة الملفات." : "Wait for files to finish processing."); return; }
     var atts = state.attachments.slice();
     text = (text || "").trim();
     if (!text && !atts.length) return;
@@ -1439,7 +1454,7 @@
     var promptText = text || t("defaultAttachPrompt");
     var chat = ensureChat();
 
-    var memIntent = detectMemoryIntent(promptText, chat);
+    var memIntent = retrying ? null : detectMemoryIntent(promptText, chat);
     var savedFact = null;
     if (memIntent && memIntent.fact) {
       savedFact = addFact(memIntent.fact);
@@ -1471,6 +1486,7 @@
 
     var assistantMsg = { id: uid(), role: "assistant", content: "", streaming: true, ts: Date.now() };
     chat.messages.push(assistantMsg);
+    flushChats();
 
     state.streaming = true;
     state.controller = new AbortController();
@@ -1529,13 +1545,14 @@
         paint();
       }
     }).catch(function (err) {
-      if (err && err.aborted) return;
+      if (err && err.aborted) { assistantMsg.interrupted = true; return; }
       assistantMsg.error = (err && err.code) || "unknown";
       assistantMsg.errorText = (err && err.detail) || "";
       if (assistantMsg.error === "nokey") openSettings();
     }).then(function (res) {
       if (res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
-      if (res && res.calls) assistantMsg.calls = res.calls;
+      if (res && typeof res.calls === "number") assistantMsg.calls = res.calls;
+      if (!assistantMsg.content && !assistantMsg.error && !assistantMsg.interrupted) assistantMsg.error = "empty";
       if (res && res.attempts) assistantMsg.attempts = res.attempts;
       if (res && res.reasoning) assistantMsg.reasoning = res.reasoning;
       if (res && res.deep === false && assistantMsg.reasoning && !assistantMsg.reasoning.plan) {
@@ -1569,12 +1586,12 @@
       if (chat.messages[j].role === "user") { userMsg = chat.messages[j]; break; }
     }
     if (!userMsg) return;
-    chat.messages = chat.messages.slice(0, idx);
-    saveChats();
+    if (state.attachments.length || el.input.value.trim()) { toast(state.ui.lang === "ar" ? "احتفظ بمسودتك أولاً قبل إعادة المحاولة." : "Finish your current draft before retrying."); return; }
+    // Retry as a new turn; never delete later messages.
     state.attachments = (userMsg.attachments || []).slice();
-    if (userMsg.skill) state.activeSkillId = userMsg.skill;
+    state.activeSkillId = userMsg.skill || null;
     renderSkillButton();
-    send(userMsg.content, userMsg.tool);
+    send(userMsg.content, userMsg.tool, true);
   }
 
   function stopStreaming() {
@@ -2351,6 +2368,7 @@
   function init() {
     el.html.setAttribute("data-theme", state.ui.theme);
     bind();
+    window.addEventListener("pagehide", function () { if (saveTimer || state.streaming) flushChats(); });
     applyI18n();
     autoGrow();
     updateSendState();
