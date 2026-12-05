@@ -1,6 +1,6 @@
 (async function(){
  "use strict";const $=id=>document.getElementById(id),status=$("adminStatus");
- const keys=["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE","GLOBAL_DAILY_CALLS","GLOBAL_CONCURRENT_MODELS",...["CHAT","DEEP","CLINICAL","EXAM","FILES"].flatMap(c=>["LAUNCH_"+c+"_5H","LAUNCH_"+c+"_WEEK"])];
+ const keys=["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE","GLOBAL_DAILY_CALLS","GLOBAL_CONCURRENT_MODELS",...["CHAT","DEEP","CLINICAL","EXAM","FILES","IMAGES"].flatMap(c=>["LAUNCH_"+c+"_5H","LAUNCH_"+c+"_WEEK"])];
  keys.forEach(k=>{const n=document.createElement("option");n.value=k;n.textContent=k;$("settingKey").append(n);});
  function add(root,title,value){const card=document.createElement("div");card.className="dash-card";const l=document.createElement("span");l.textContent=title;const v=document.createElement("strong");v.className="dash-value";v.textContent=String(value);card.append(l,v);root.append(card);}
  let snapshot=null;
@@ -16,5 +16,10 @@
  $("refreshAdmin").onclick=load;$("settingKey").onchange=showValue;
  $("adminSettings").onsubmit=async e=>{e.preventDefault();const key=$("settingKey").value,value=$("settingValue").value.trim();if(!confirm("Apply "+key+" = "+value+"?"))return;const r=await Server.cloud("/api/admin/settings","POST",{key,value});if(r.ok)await load();else status.textContent="Setting not changed: "+r.code;};
  $("blockForm").onsubmit=async e=>{e.preventDefault();const userId=$("blockId").value.trim(),block=$("blockFlag").checked;if(!confirm((block?"Block ":"Unblock ")+userId+"?"))return;const r=await Server.cloud("/api/admin/block","POST",{userId,block});if(r.ok)await load();else status.textContent="Access change rejected.";};
+ $("refreshSupport").onclick=async()=>{
+ const box=$("supportInbox");box.textContent="Loading…";const r=await Server.cloud("/api/admin/support","GET");if(!r.ok){box.textContent="Support inbox unavailable.";return;}box.replaceChildren();
+ for(const t of r.data.tickets||[]){const card=document.createElement("article");card.className="dash-card";for(const [tag,value] of [["h3",t.subject],["p",t.name+" · "+t.email],["p",new Date(t.created*1000).toLocaleString()+" · Email: "+t.mailStatus],["p",t.message]]){const e=document.createElement(tag);e.textContent=value;e.style.whiteSpace="pre-wrap";card.append(e);}box.append(card);}
+ if(!box.children.length)box.textContent="No tickets.";
+ };
  await load();
 })();
