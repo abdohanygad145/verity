@@ -11,7 +11,7 @@ const rules=[
  ["style","Examples first",/^(?:من دلوقتي|دايمًا|دايما|انا بفضل|i prefer|always|from now on).{0,90}(?:امثلة|أمثلة|examples)/i],
  ["style","Story-based explanations",/^(?:من دلوقتي|دايمًا|دايما|انا بفضل|i prefer|always|from now on).{0,90}(?:قصة|قصص|story)/i]
 ];
-L.detect=function(text){const s=norm(text).slice(0,300);if(/(?:password|api key|secret|كلمة السر|مفتاح|رقم قومي)/i.test(s))return [];return rules.filter(r=>r[2].test(s)).map(r=>({slot:r[0],value:r[1]}));};
+L.detect=function(text){const s=norm(text).slice(0,300);if(/(?:password|api key|secret|كلمة السر|مفتاح|رقم قومي|\bnot\b|\bnever\b|\bdon.t\b|مش |متشرح|لا اريد|لا احب|لا افضل)/i.test(s))return [];const found=rules.filter(r=>r[2].test(s)).map(r=>({slot:r[0],value:r[1]}));return found.filter(x=>found.filter(y=>y.slot===x.slot).length===1);};
 L.update=function(facts,text,now=Date.now()){
  const detected=L.detect(text);let result=(Array.isArray(facts)?facts:[]).slice(0,300);
  for(const x of detected){result=result.filter(f=>f.slot!==x.slot);result.unshift({id:"pref-"+x.slot,slot:x.slot,text:"Study preference: "+x.value,ts:now,kind:"preference"});}
