@@ -93,3 +93,31 @@ html.classic-ui[dir="ltr"] .msg--user{justify-content:flex-end;}
  .classic-ui .empty__title{font-size:24px;}
 }
 @media(prefers-reduced-motion:reduce){.classic-ui .sidebar,.classic-ui .classic-menu,.classic-ui .popover{transition:none;animation:none;}}
+
+/* Answer typography: one visual hierarchy, natural bilingual reading, no text rewriting. */
+.classic-ui .msg__body[dir], .classic-ui .answer-prose [dir]{text-align:start;}
+.classic-ui .answer-prose :is(p,h1,h2,h3,h4,li,th,td,blockquote)[dir]{unicode-bidi:isolate;}
+.classic-ui .msg--user .msg__body[dir]{unicode-bidi:isolate;}
+.classic-ui .answer-prose{font-size:16px;line-height:1.85;min-width:0;}
+.classic-ui .answer-prose p{margin:0 0 16px;}
+.classic-ui .answer-prose > :last-child{margin-bottom:0;}
+.classic-ui .answer-prose h1,.classic-ui .answer-prose h2,.classic-ui .answer-prose h3,.classic-ui .answer-prose h4{font-weight:650;line-height:1.5;margin:24px 0 10px;letter-spacing:normal;}
+.classic-ui .answer-prose h1,.classic-ui .answer-prose h2{font-size:21px;}
+.classic-ui .answer-prose h3{font-size:18px;}
+.classic-ui .answer-prose h4{font-size:16px;}
+.classic-ui .answer-prose > :first-child{margin-top:0;}
+.classic-ui .answer-prose strong{font-weight:650;}
+.classic-ui .answer-prose ul,.classic-ui .answer-prose ol{padding-inline-start:24px;margin:8px 0 16px;}
+.classic-ui .answer-prose li{margin:6px 0;}
+.classic-ui .answer-prose li>ul,.classic-ui .answer-prose li>ol{margin:6px 0 4px;}
+.classic-ui .answer-prose .answer-table-scroll{overflow-x:auto;margin:16px 0 22px;max-width:100%;border:1px solid var(--line-strong);border-radius:10px;}
+.classic-ui .answer-table-scroll table{display:table;width:100%;min-width:100%;margin:0;border-collapse:collapse;font-size:14px;}
+.classic-ui .answer-table-scroll th,.classic-ui .answer-table-scroll td{padding:10px 13px;border:0;border-bottom:1px solid var(--line);vertical-align:top;text-align:start;min-width:90px;}
+.classic-ui .answer-table-scroll th{background:var(--panel);font-weight:650;}
+.classic-ui .answer-table-scroll tr:last-child td{border-bottom:0;}
+.classic-ui .answer-prose code[dir="ltr"],.classic-ui .answer-prose pre{direction:ltr;unicode-bidi:isolate;text-align:left;max-width:100%;}
+.classic-ui .answer-prose code{overflow-wrap:anywhere;}
+.classic-ui .answer-prose pre{overflow:auto;white-space:pre;}
+.classic-ui .answer-prose pre code{white-space:pre;overflow-wrap:normal;}
+.classic-ui .answer-prose blockquote{border-inline-start:2px solid var(--line-strong);padding-inline-start:14px;margin:16px 0;color:var(--ink-2);}
+@media(max-width:480px){.classic-ui .answer-prose{font-size:16px;line-height:1.8;}.classic-ui .answer-prose h2{font-size:19px;}.classic-ui .answer-prose h3{font-size:17px;}.classic-ui .answer-table-scroll th,.classic-ui .answer-table-scroll td{padding:9px 10px;}}
