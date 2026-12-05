@@ -7,13 +7,14 @@ export function models(env){
  function add(id,key,raw,valid,extra={}){if(!allowed.has(id)||!key||env["DISABLE_"+id.toUpperCase()]==="true")return;for(const model of list(raw,valid))out.push({id,key,model,...extra});}
  add("gemini",env.GEMINI_API_KEY,[env.GEMINI_MODEL,env.GEMINI_MODEL_DEEP,env.GEMINI_MODELS].filter(Boolean).join(","),s=>/^gemini-[a-z0-9.-]+$/.test(s));
  add("groq",env.GROQ_API_KEY,env.GROQ_MODELS||"openai/gpt-oss-120b,openai/gpt-oss-20b",s=>["openai/gpt-oss-120b","openai/gpt-oss-20b","qwen/qwen3.6-27b"].includes(s));
+ add("cerebras",env.CEREBRAS_API_KEY,env.CEREBRAS_MODELS,s=>["gpt-oss-120b","zai-glm-4.7"].includes(s));
  add("openrouter",env.OPENROUTER_API_KEY,[env.OPENROUTER_MODEL,env.OPENROUTER_MODELS].filter(Boolean).join(","),s=>/^[\w.-]+\/[\w.-]+:free$/.test(s));
  if(/^[a-f0-9]{32}$/i.test(env.CF_AI_ACCOUNT_ID||""))add("cloudflare",env.CF_AI_API_TOKEN,[env.CF_AI_MODEL,env.CF_AI_MODEL_DEEP,env.CF_AI_MODELS].filter(Boolean).join(","),s=>["@cf/google/gemma-4-26b-a4b-it","@cf/zai-org/glm-4.7-flash","@cf/nvidia/nemotron-3-120b-a12b","@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast"].includes(s),{account:env.CF_AI_ACCOUNT_ID});
  return out;
 }
 export function orderedModels(env,tier,vision,avoid){
  const all=models(env).filter(x=>!vision||x.id==="gemini");
- const pref=tier==="deep"?["groq","gemini","cloudflare","openrouter"]:["gemini","groq","cloudflare","openrouter"];
+ const pref=tier==="deep"?["groq","cerebras","gemini","cloudflare","openrouter"]:["gemini","groq","cerebras","cloudflare","openrouter"];
  function score(x){let n=pref.indexOf(x.id)*10;if(x.id===avoid)n+=100;if(tier==="deep"&&x.model===env.GEMINI_MODEL_DEEP)n-=2;if(tier==="deep"&&x.model===env.CF_AI_MODEL_DEEP)n-=2;if(x.id==="groq"&&x.model==="openai/gpt-oss-20b")n+=tier==="deep"?3:-2;return n;}
  all.sort((a,b)=>score(a)-score(b));
  // Interleave independent accounts before same-provider alternatives.
