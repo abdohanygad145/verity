@@ -1590,7 +1590,7 @@
       if ((err && err.aborted) || (state.controller && state.controller.signal.aborted)) { assistantMsg.interrupted = true; return; }
       assistantMsg.error = (err && err.code) || "unknown";
       assistantMsg.errorText = (err && err.detail) || "";
-      if (assistantMsg.error === "nokey") openSettings();
+      // Display the response error in chat; never interrupt the user with API settings.
     }).then(function (res) {
       if (state.controller && state.controller.signal.aborted) assistantMsg.interrupted = true;
       if (!assistantMsg.interrupted && res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
@@ -2251,9 +2251,7 @@
       if (ev.key === "Enter") { ev.preventDefault(); savePastedKey(); }
     });
 
-    if (el.input) el.input.addEventListener("click", function () {
-      if (!hasAnyKey()) openSettings();
-    });
+    // Focus the composer without opening the optional legacy API settings.
 
     if (el.sourcesToggle) el.sourcesToggle.addEventListener("click", function () {
       var on = el.sourcesToggle.getAttribute("aria-checked") !== "true";
@@ -2536,7 +2534,7 @@
     if (el.welcomeBtn) el.welcomeBtn.addEventListener("click", dismissWelcome);
     if (el.welcome) el.welcome.hidden = true;
     if (el.onboard) el.onboard.hidden = true;
-    if(migratedLegacyKeys){openSettings();var v=document.getElementById("vaultStatus");if(v)v.textContent="Old plaintext keys were removed from persistent settings. They are available for this session; encrypt them now to keep them after closing.";}
+    if(migratedLegacyKeys&&!document.documentElement.hasAttribute("data-account-scope")){openSettings();var v=document.getElementById("vaultStatus");if(v)v.textContent="Old plaintext keys were removed from persistent settings. They are available for this session; encrypt them now to keep them after closing.";}
     if (location.hash === "#settings") openSettings();
     window.addEventListener("hashchange", function () {
       if (location.hash === "#settings") openSettings();
