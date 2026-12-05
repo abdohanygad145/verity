@@ -11,9 +11,11 @@
     "tesseract.js": "6.0.1",
     "tesseract.js-core": "6.1.2",
     "@tesseract.js-data/eng": "1.0.0",
-    "@tesseract.js-data/ara": "1.0.0"
+    "@tesseract.js-data/ara": "1.0.0",
+    "@mlc-ai/web-llm": "0.2.84"
   },
   "devDependencies": {
-    "wrangler": "^4.0.0"
+    "wrangler": "^4.0.0",
+    "esbuild": "0.25.12"
   }
 }
