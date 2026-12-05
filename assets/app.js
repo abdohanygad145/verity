@@ -11,11 +11,11 @@
   var F = window.Files;
 
   /* ---------- التخزين ---------- */
-  var LS_SETTINGS = "zill.settings.v2";
-  var LS_CHATS = "zill.chats.v1";
-  var LS_UI = "zill.ui.v1";
-  var LS_MEMORY = "zill.memory.v1";
-  var LS_VAULT = "verity.keys.encrypted.v1";
+  var LS_SETTINGS = (window.verityStorageKey||function(x){return x;})("zill.settings.v2");
+  var LS_CHATS = (window.verityStorageKey||function(x){return x;})("zill.chats.v1");
+  var LS_UI = (window.verityStorageKey||function(x){return x;})("zill.ui.v1");
+  var LS_MEMORY = (window.verityStorageKey||function(x){return x;})("zill.memory.v1");
+  var LS_VAULT = (window.verityStorageKey||function(x){return x;})("verity.keys.encrypted.v1");
   var migratedLegacyKeys = false;
   var hydrationJobs = [], hydrating = true;
 
@@ -598,6 +598,7 @@
 
   function cloudModelAvailable(){return !!(window.Server&&Server.advanced&&Server.advanced());}
   function hasAnyKey() {
+    if(document.documentElement.hasAttribute("data-account-scope"))return cloudModelAvailable();
     return cloudModelAvailable() || Object.keys(state.settings.keys).some(function (k) {
       if (k === "search") return false;
       return (state.settings.keys[k] || "").trim();
@@ -1519,6 +1520,7 @@
   function send(text, toolId, retrying, opts) {
     opts = opts || {};
     if(quotaBlock()){paintUsage();return;}
+    if(document.documentElement.hasAttribute("data-account-scope")&&!cloudModelAvailable()){toast("Model service is not ready. Sign in again or try later.");return;}
     if (hydrating) { toast("Restoring saved attachments. Try again shortly."); return; }
     if (state.streaming) return;
     if (state.attachments.some(function (a) { return a.kind === "pending"; })) { toast(state.ui.lang === "ar" ? "انتظر انتهاء قراءة الملفات." : "Wait for files to finish processing."); return; }
@@ -2433,8 +2435,8 @@
     el.deepBtn.setAttribute("aria-pressed", state.ui.deep ? "true" : "false");
   }
 
-  var LS_WELCOME = "zill.welcome.v1";
-  var LS_ONBOARD = "zill.onboard.v1";
+  var LS_WELCOME = (window.verityStorageKey||function(x){return x;})("zill.welcome.v1");
+  var LS_ONBOARD = (window.verityStorageKey||function(x){return x;})("zill.onboard.v1");
 
   function lsGet(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
