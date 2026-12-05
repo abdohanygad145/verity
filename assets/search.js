@@ -246,6 +246,91 @@
       });
   };
 
+
+  // Clinical retrieval uses a separate, conservative evidence channel.
+  var CLINICAL_DOMAINS = ["who.int","cdc.gov","nih.gov","fda.gov","nice.org.uk","nhs.uk","escardio.org","acc.org","heart.org","idsociety.org","diabetesjournals.org","kdigo.org","ginasthma.org","goldcopd.org","acog.org","aap.org","cochrane.org","aafp.org","msdmanuals.com"];
+  function trustedClinical(url) {
+    try {
+      var u = new window.URL(url);
+      return u.protocol === "https:" && CLINICAL_DOMAINS.some(function (host) {
+        return u.hostname === host || u.hostname.endsWith("." + host);
+      });
+    } catch (_) { return false; }
+  }
+
+  function clinicalGoogle(term, key) {
+    var sites = "(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
+    return timedFetch("https://google.serper.dev/search", {
+      method: "POST",
+      headers: { "X-API-KEY": key, "Content-Type": "application/json" },
+      body: JSON.stringify({ q: term + " " + sites, num: 8 })
+    }).then(function (r) {
+      return ((r.json && r.json.organic) || []).filter(function (x) {
+        return trustedClinical(x.link) && clean(x.snippet).length >= 40;
+      }).map(function (x) {
+        return { title: clean(x.title), url: x.link, site: siteOf(x.link),
+          snippet: clean(x.snippet).slice(0, 900), evidenceType: "search excerpt", date: clean(x.date || "") };
+      });
+    });
+  }
+
+  function clinicalPubMed(term) {
+    var base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
+    var url = base + "esearch.fcgi?db=pubmed&retmode=json&retmax=5&sort=relevance&term=" + encodeURIComponent(term);
+    return timedFetch(url).then(function (r) {
+      var ids = ((r.json && r.json.esearchresult && r.json.esearchresult.idlist) || []).filter(function (id) { return /^\d+$/.test(id); });
+      if (!ids.length) return [];
+      var ctl = new AbortController();
+      var timer = setTimeout(function () { ctl.abort(); }, TIMEOUT);
+      return fetch(base + "efetch.fcgi?db=pubmed&retmode=xml&id=" + ids.join(","), { signal: ctl.signal })
+        .then(function (response) { if (!response.ok) throw Error("PubMed fetch"); return response.text(); })
+        .then(function (xml) {
+          var doc = new DOMParser().parseFromString(xml, "application/xml");
+          if (doc.querySelector("parsererror")) return [];
+          return Array.from(doc.querySelectorAll("PubmedArticle")).map(function (article) {
+            function get(selector) { var n = article.querySelector(selector); return n ? clean(n.textContent) : ""; }
+            var id = get("MedlineCitation > PMID");
+            var abs = Array.from(article.querySelectorAll("Article > Abstract > AbstractText")).map(function (n) {
+              return clean((n.getAttribute("Label") || "") + " " + n.textContent);
+            }).join(" ");
+            if (!/^\d+$/.test(id) || abs.length < 80) return null;
+            return { title: get("ArticleTitle"), url: "https://pubmed.ncbi.nlm.nih.gov/" + id + "/", site: "PubMed",
+              snippet: abs.slice(0, 2400), evidenceType: "abstract", date: get("JournalIssue PubDate Year") || get("JournalIssue PubDate MedlineDate") };
+          }).filter(Boolean);
+        }).catch(function () { return []; }).finally(function () { clearTimeout(timer); });
+    });
+  }
+
+  W.runClinical = function (o) {
+    o = o || {};
+    var queries = (o.queries || []).filter(function (q) { return typeof q === "string" && q.trim(); }).slice(0, 3);
+    var key = String((o.keys && o.keys.search) || "").trim();
+    var tasks = [];
+    // Sequential PubMed queries reduce load on the public NCBI endpoint.
+    var pub = Promise.resolve([]);
+    queries.slice(0, 2).forEach(function (q) {
+      pub = pub.then(function (previous) { return clinicalPubMed(q).then(function (next) { return previous.concat(next); }); });
+    });
+    tasks.push(pub);
+    if (key) queries.slice(0, 2).forEach(function (q) { tasks.push(clinicalGoogle(q, key)); });
+    return Promise.all(tasks.map(function (p) { return p.catch(function () { return []; }); })).then(function (groups) {
+      var seen = new Set(), out = [];
+      // Keep both official search excerpts and actual abstracts; neither is full-text review.
+      var ordered = groups.slice(1).concat(groups.slice(0, 1));
+      ordered.forEach(function (group) {
+        group.forEach(function (r) {
+          if (!trustedClinical(r.url) || !r.snippet || seen.has(r.url)) return;
+          seen.add(r.url); out.push(r);
+        });
+      });
+      var google = out.filter(function (r) { return r.evidenceType === "search excerpt"; }).slice(0, 4);
+      var pubmed = out.filter(function (r) { return r.evidenceType === "abstract"; }).slice(0, 4);
+      return { queries: queries, results: google.concat(pubmed), attempted: true,
+        googleConfigured: !!key, googleResults: google.length, pubmedResults: pubmed.length };
+    });
+  };
+  W.trustedClinical = trustedClinical;
+
   W.isMedical = isMedical;
   W.siteOf = siteOf;
   window.WebSearch = W;
