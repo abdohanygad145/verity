@@ -31,6 +31,7 @@
    var data=D.summarize(chats,global.VerityVisuals);
    function node(tag,cls,text){var n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
    var metrics=node("div","dash-metrics");[["Exams",data.totals.exams],["Answered",data.totals.answered+" / "+data.totals.questions],["Accuracy",data.accuracy===null?"—":data.accuracy+"%"]].forEach(function(p){var card=node("div","dash-card");card.appendChild(node("span","dash-label",p[0]));card.appendChild(node("strong","dash-value",String(p[1])));metrics.appendChild(card);});root.appendChild(metrics);
+   if(global.VerityStudy)global.VerityStudy.mount(doc,root,chats,data.groups,global.VerityVisuals);
    if(!data.totals.exams){root.appendChild(node("p","","No recorded exams yet. Complete an interactive exam to see your progress."));return;}
    root.appendChild(node("h2","","Topic performance"));
    var topics=node("div","dash-topics");
