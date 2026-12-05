@@ -8,7 +8,7 @@
  async function load(){
   status.textContent="Loading…";const r=await Server.cloud("/api/admin/overview","GET");if(!r.ok){status.textContent="Access denied or service unavailable.";return;}
   snapshot=r.data;const root=$("adminMetrics");root.replaceChildren();[["Registered accounts",snapshot.accounts],["Accounts with live sessions",snapshot.activeSessions],["Model attempts today",snapshot.modelAttemptsToday],["In-flight model calls",snapshot.inFlight],["Blocked accounts",snapshot.blocked],["Service paused",snapshot.paused?"Yes":"No"]].forEach(x=>add(root,...x));
-  const p=$("providerMetrics");p.replaceChildren();(snapshot.configuredProviders||[]).forEach(x=>add(p,x.id+" · "+x.model,(snapshot.providers||[]).find(y=>y.provider===x.id)?.attempts||0));
+  const p=$("providerMetrics");p.replaceChildren();(snapshot.configuredProviders||[]).forEach(x=>add(p,(x.provider||x.id)+" · "+x.model,(snapshot.providers||[]).find(y=>y.provider===(x.provider||x.id))?.attempts||0));
   const f=$("feedbackMetrics");f.replaceChildren();(snapshot.feedback||[]).forEach(x=>add(f,x.category,x.n));if(!f.children.length)f.textContent="No feedback in this period.";
   status.textContent="Updated "+new Date(snapshot.asOf*1000).toLocaleString();showValue();
  }
