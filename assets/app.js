@@ -25,7 +25,8 @@
     temperature: 0.7,
     maxTokens: 4096,
     brand: "Verity",
-    persona: ""
+    persona: "",
+    showSources: true
   };
 
   // خانات المفاتيح: تسميات محايدة عن قصد (أرقام بس، مفيش أسماء مزوّدين)
@@ -140,6 +141,7 @@
       noChats: "لسه مفيش محادثات. أول رسالة هتظهر هنا.",
       copy: "نسخ",
       copied: "اتنسخ",
+      searchedWeb: "بحثت على الويب",
       retry: "حاول تاني",
       confirmDelete: "تمسح المحادثة دي؟",
       deleted: "اتمسحت",
@@ -241,6 +243,7 @@
       noChats: "No chats yet. Your first message will show up here.",
       copy: "Copy",
       copied: "Copied",
+      searchedWeb: "Searched the web",
       retry: "Retry",
       confirmDelete: "Delete this chat?",
       deleted: "Deleted",
@@ -369,6 +372,10 @@
     tgPhone2: $("tgPhone2"),
     tgConnect2: $("tgConnect2"),
     tgNote2: $("tgNote2"),
+    searchKey: $("searchKey"),
+    searchEye: $("searchEye"),
+    searchKeyState: $("searchKeyState"),
+    sourcesToggle: $("sourcesToggle"),
     emptyBrand: $("emptyBrand"),
     deepBtn: $("deepBtn"),
     budgetChip: $("budgetChip"),
@@ -430,7 +437,9 @@
     var out = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
     if (saved.keys && typeof saved.keys === "object") {
       Object.keys(P.registry).forEach(function (k) { out.keys[k] = String(saved.keys[k] || ""); });
+      out.keys.search = String(saved.keys.search || "");
     }
+    out.showSources = saved.showSources !== false;
     if (typeof saved.temperature === "number") out.temperature = saved.temperature;
     if (typeof saved.maxTokens === "number") out.maxTokens = saved.maxTokens;
     if (typeof saved.brand === "string" && saved.brand.trim()) out.brand = saved.brand.trim().slice(0, 24);
@@ -548,6 +557,7 @@
 
   function hasAnyKey() {
     return Object.keys(state.settings.keys).some(function (k) {
+      if (k === "search") return false;
       return (state.settings.keys[k] || "").trim();
     });
   }
@@ -1111,9 +1121,12 @@
         if (msg.reasoning.draft) steps = steps.concat([{ kind: "draft", text: msg.reasoning.draft }]);
       }
       inner.innerHTML = steps.map(function (st) {
-        var label = st.kind === "plan" ? t("reasonPlan") : (st.kind === "draft" ? t("reasonDraft") : "");
-        return '<div class="reason__step"><span class="reason__label">' + escapeHtml(label) + '</span><div class="reason__text">' +
-          renderMarkdown(st.text || "") + "</div></div>";
+        var label = st.kind === "plan" ? t("reasonPlan")
+          : (st.kind === "draft" ? t("reasonDraft")
+          : (st.kind === "search" ? t("searchedWeb") : ""));
+        var cls = "reason__step" + (st.kind === "search" ? " reason__step--search" : "");
+        return '<div class="' + cls + '"><span class="reason__label">' + escapeHtml(label) + '</span><div class="reason__text">' +
+          escapeHtml(st.text || "") + "</div></div>";
       }).join("");
       fixBidi(inner);
       det.appendChild(inner);
@@ -1377,6 +1390,7 @@
       temperature: state.settings.temperature,
       maxTokens: state.settings.maxTokens,
       keys: state.settings.keys,
+      showSources: state.settings.showSources !== false,
       signal: state.controller.signal,
       onDelta: function (delta) {
         assistantMsg.content += delta;
@@ -1391,6 +1405,7 @@
       assistantMsg.error = (err && err.code) || "unknown";
       if (assistantMsg.error === "nokey") openSettings();
     }).then(function (res) {
+      if (res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
       if (res && res.reasoning) assistantMsg.reasoning = res.reasoning;
       if (assistantMsg.reasoning) assistantMsg.reasoning.live = false;
       assistantMsg.streaming = false;
@@ -1649,9 +1664,18 @@
       keys: (function () {
         var k = {};
         Object.keys(P.registry).forEach(function (id) { k[id] = state.settings.keys[id] || ""; });
+        k.search = state.settings.keys.search || "";
         return k;
-      })()
+      })(),
+      showSources: state.settings.showSources !== false
     };
+    if (el.searchKey) el.searchKey.value = state.settings.keys.search || "";
+    if (el.searchKeyState) {
+      var sk = (state.settings.keys.search || "").trim();
+      el.searchKeyState.textContent = sk ? t("keySaved") : t("keyEmpty");
+      el.searchKeyState.classList.toggle("is-on", !!sk);
+    }
+    if (el.sourcesToggle) el.sourcesToggle.setAttribute("aria-checked", state.settings.showSources !== false ? "true" : "false");
     renderKeySlots();
     el.tempInput.value = state.settings.temperature;
     el.maxTokensInput.value = state.settings.maxTokens;
@@ -1814,6 +1838,24 @@
     if (el.tgPhone) el.tgPhone.addEventListener("keydown", function (ev) {
       if (ev.key === "Enter") { ev.preventDefault(); connectTelegram(el.tgPhone, el.tgNote, el.tgConnect); }
     });
+    if (el.searchEye) el.searchEye.addEventListener("click", function () {
+      if (!el.searchKey) return;
+      el.searchKey.type = el.searchKey.type === "password" ? "text" : "password";
+    });
+    if (el.searchKey) el.searchKey.addEventListener("input", function () {
+      var val = el.searchKey.value.trim();
+      if (state.draft) state.draft.keys.search = val;
+      if (el.searchKeyState) {
+        el.searchKeyState.textContent = val ? t("keySaved") : t("keyEmpty");
+        el.searchKeyState.classList.toggle("is-on", !!val);
+      }
+    });
+    if (el.sourcesToggle) el.sourcesToggle.addEventListener("click", function () {
+      var on = el.sourcesToggle.getAttribute("aria-checked") !== "true";
+      el.sourcesToggle.setAttribute("aria-checked", on ? "true" : "false");
+      if (state.draft) state.draft.showSources = on;
+    });
+
     if (el.tgConnect2) el.tgConnect2.addEventListener("click", function () {
       connectTelegram(el.tgPhone2, el.tgNote2, el.tgConnect2);
     });
@@ -1860,8 +1902,10 @@
       state.settings.keys = (function () {
         var k = {};
         Object.keys(P.registry).forEach(function (id) { k[id] = (state.draft.keys[id] || "").trim(); });
+        k.search = (state.draft.keys.search || "").trim();
         return k;
       })();
+      state.settings.showSources = state.draft.showSources !== false;
       var temp = parseFloat(el.tempInput.value);
       state.settings.temperature = isNaN(temp) ? 0.7 : Math.min(2, Math.max(0, temp));
       var mt = parseInt(el.maxTokensInput.value, 10);
