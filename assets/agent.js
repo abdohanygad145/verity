@@ -885,7 +885,8 @@
   A.category=function(req){
     req=req||{};var q=lastUserText(req.messages||[]).slice(0,4000);
     if(examRequested(req,q))return "exam";
-    if((!req.skill||req.skill.id!=="myfiles")&&(isClinical(q)||(req.skill&&req.skill.id==="clinical")))return "clinical";
+    var built=buildMessages(req),last=lastUserText(built).slice(0,4000);
+    if((!req.skill||req.skill.id!=="myfiles")&&(isClinical(last)||(req.skill&&req.skill.id==="clinical")))return "clinical";
     return wantsDeep(req)?"deep":"chat";
   };
   A.sendToAgent=function(req){
