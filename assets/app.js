@@ -1465,6 +1465,19 @@
     return guest;
   }
 
+  function quotaBlock(){
+    if(!window.Server||!Server.usage)return 0;
+    var u=Server.usage(),t=Math.floor(Date.now()/1000);
+    return Math.max(u&&u.retryAt>t?u.retryAt:0,Server.serviceRetryAt&&Server.serviceRetryAt()>t?Server.serviceRetryAt():0);
+  }
+  function paintUsage(){
+    var n=document.getElementById("usageNotice"),u=window.Server&&Server.usage&&Server.usage();
+    if(!n)return;
+    n.hidden=!u&&!quotaBlock();if(n.hidden)return;
+    var ar=state.ui.lang==="ar",stop=quotaBlock();
+    function date(t){return t?new Date(t*1000).toLocaleString(ar?"ar-EG":"en-GB",{dateStyle:"medium",timeStyle:"short"}):"—";}
+    n.textContent=(u?(ar?"طلبات النموذج المتبقية: ":"Model calls remaining: ")+u.short.remaining+"/"+u.short.limit+" (5h) · "+u.week.remaining+"/"+u.week.limit+" (7d)\n"+(ar?"التجديد: ":"Resets: ")+date(u.short.resetAt)+" / "+date(u.week.resetAt):"")+(stop?"\n"+(ar?"وصلت للحد المتاح أو الخدمة مزدحمة. حاول مجددًا بعد: ":"Usage limit or service busy. Try again after: ")+date(stop):"");
+  }
   function updateSendState() {
     var noKey = !hasAnyKey();
     var guest = applyGuestState();
@@ -1475,7 +1488,8 @@
     else if (el.hint) el.hint.textContent = t("hint");
     var hasText = el.input.value.trim().length > 0;
     var hasFiles = state.attachments.length > 0;
-    el.sendBtn.disabled = hydrating || state.streaming || (!hasText && !hasFiles) || state.attachments.some(function (a) { return a.kind === "pending"; });
+    paintUsage();
+    el.sendBtn.disabled = !!quotaBlock() || hydrating || state.streaming || (!hasText && !hasFiles) || state.attachments.some(function (a) { return a.kind === "pending"; });
     el.stopBtn.hidden = !state.streaming;
     el.input.setAttribute("aria-busy", state.streaming ? "true" : "false");
   }
@@ -1504,6 +1518,7 @@
 
   function send(text, toolId, retrying, opts) {
     opts = opts || {};
+    if(quotaBlock()){paintUsage();return;}
     if (hydrating) { toast("Restoring saved attachments. Try again shortly."); return; }
     if (state.streaming) return;
     if (state.attachments.some(function (a) { return a.kind === "pending"; })) { toast(state.ui.lang === "ar" ? "انتظر انتهاء قراءة الملفات." : "Wait for files to finish processing."); return; }
@@ -2019,7 +2034,9 @@
       if(!confirm("Permanently delete this cloud account, its workspace and sessions? Local data remains on this browser."))return;
       var r=await Server.cloud("/api/account","DELETE");if(r.ok)location.reload();else say("Cloud deletion failed.");
     });
-    if(Server.probe)Server.probe().then(paint);
+    if(Server.probe)Server.probe().then(function(){paint();if(Server.getUsage)Server.getUsage();});
+    window.addEventListener('verity-usage',function(){updateBudget();updateSendState();});
+    var lastBlocked=false;setInterval(function(){var blocked=!!quotaBlock();if(lastBlocked&&!blocked&&Server.getUsage)Server.getUsage();lastBlocked=blocked;paintUsage();if(!blocked)updateSendState();},15000);
   }
 
   function bindVault() {
@@ -2393,6 +2410,7 @@
 
   function updateBudget() {
     if (!el.budgetChip) return;
+    if(window.Server&&Server.usage&&Server.usage()){var u=Server.usage();el.budgetChip.hidden=false;el.budgetChip.textContent=u.short.remaining+'/'+u.short.limit+' · 5h';return;}
     var n = (window.Agent && Agent.callsToday) ? Agent.callsToday() : 0;
     el.budgetChip.hidden = false;
     el.budgetChip.textContent = n + (n === 1 ? " call today" : " calls today");
