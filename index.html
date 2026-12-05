@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ar" dir="rtl" data-theme="auto">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -8,14 +8,8 @@
 <meta name="description" content="Verity: a quiet chat workspace for studying. Chats, attachments, skills; keys stay in this browser." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233f5d55'/%3E%3Cpath d='M9 12h14M9 17h9M9 22h12' stroke='%23fff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
 <meta name="theme-color" content="#0b0b0d" />
-<script>
-try {
-  var th = JSON.parse(localStorage.getItem("zill.ui.v1") || "{}").theme;
-  document.documentElement.setAttribute("data-theme", th === "light" ? "light" : "dark");
-} catch (e) {
-  document.documentElement.setAttribute("data-theme", "dark");
-}
-</script>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+<script src="assets/theme.js"></script>
 <link rel="stylesheet" href="assets/fonts.css" />
 <link rel="stylesheet" href="assets/styles.css" />
 </head>
@@ -102,7 +96,8 @@ try {
         <p class="empty__brand" id="emptyBrand">Verity</p>
         <h1 class="empty__title" data-i18n="emptyTitle">Start a chat</h1>
         <p class="empty__sub" data-i18n="emptySub">Upload a lecture or slide photos, then pick a skill to study with.</p>
-        <div class="empty__skills" id="emptySkills"></div>
+        <p class="empty__drop" id="emptyDrop">Drop a PDF here, or press the paperclip.</p>
+        <div class="empty__starters" id="emptySkills"></div>
       </div>
     </section>
 
@@ -129,7 +124,7 @@ try {
               <span id="skillBtnText" data-i18n="skillsPicker">Skill</span>
               <span class="skill-btn__active" id="skillActive" hidden></span>
             </button>
-            <button class="skill-btn" id="deepBtn" type="button" aria-pressed="false" title="Deeper thinking: plan, draft, review — takes longer" data-i18n-title="deepHint">
+            <button class="skill-btn" id="deepBtn" type="button" aria-pressed="false" title="Deeper thinking: plans first, then writes. Two calls." data-i18n-title="deepHint">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v2.5M12 18.5V21M4.2 4.2l1.8 1.8M18 18l1.8 1.8M3 12h2.5M18.5 12H21M4.2 19.8L6 18M18 6l1.8-1.8"/><circle cx="12" cy="12" r="3.4"/></svg>
               <span data-i18n="deepMode">Deep think</span>
             </button>
@@ -175,18 +170,32 @@ try {
 
     <div class="modal__body">
       <section class="field">
-        <div class="field__label">Telegram</div>
-        <p class="field__help">Connect your number so Verity can answer you in Telegram too. The link turns on once the server is connected.</p>
-        <div class="tg-row">
-          <input id="tgPhone2" class="input" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="+20 100 123 4567" aria-label="Phone number with country code" />
-          <button class="btn btn--ghost tg-row__btn" id="tgConnect2" type="button">Connect</button>
+        <div class="field__label" data-i18n="keysTitle">Keys</div>
+        <p class="field__help">Optional. Verity answers without a key through the server. A personal key raises your limits and turns on Deep think and files.</p>
+        <div class="paste-key">
+          <input id="pasteKey" class="input paste-key__input" type="password" dir="ltr" autocomplete="off" spellcheck="false" placeholder="Paste a key" aria-label="Paste a key" />
+          <button class="btn btn--ghost paste-key__btn" id="pasteKeySave" type="button">Save</button>
         </div>
-        <p class="field__note" id="tgNote2" role="status" hidden></p>
+        <p class="key-slot__hint">Paste any key and it is filed in the right place: AIza… Gemini, gsk_… Groq, nvapi-… NVIDIA, sk-or-… OpenRouter. It is tested as soon as you save it.</p>
+        <p class="field__note" id="pasteKeyNote" role="status" hidden></p>
+        <div class="key-list" id="keyList"></div>
+        <p class="field__warn" data-i18n="keyWarn">Keys are stored in this browser only (localStorage) and never sent anywhere except the key owner's own service.</p>
+      </section>
+
+      <section class="field">
+        <div class="switch-row">
+          <div>
+            <div class="switch-row__label">Sources</div>
+            <p class="switch-row__help">End every answer that used the web with a numbered list of the links it actually cited.</p>
+          </div>
+          <button class="switch" id="sourcesToggle" type="button" role="switch" aria-checked="true" aria-label="Show sources"><span class="switch__dot"></span></button>
+        </div>
+        <p class="field__help" id="callsNote">Calls used today from this browser: 0.</p>
       </section>
 
       <section class="field">
         <div class="field__label">Search</div>
-        <p class="field__help">Web search runs with no key at all: Wikipedia and DuckDuckGo. A key is optional and only adds a stronger engine.</p>
+        <p class="field__help">Web search runs with no key at all: Wikipedia and DuckDuckGo, plus PubMed for medical questions. A key is optional and only adds Google results.</p>
         <div class="key-slot">
           <span class="key-slot__label">Search key &mdash; optional</span>
           <div class="key-slot__field">
@@ -198,25 +207,16 @@ try {
           </div>
           <p class="key-slot__hint">From serper.dev, free tier. Optional: it adds Google results on top of the keyless search.</p>
         </div>
-        <div class="switch-row">
-          <div>
-            <div class="switch-row__label">Sources</div>
-            <p class="switch-row__help">End every answer that used the web with a numbered list of links.</p>
-          </div>
-          <button class="switch" id="sourcesToggle" type="button" role="switch" aria-checked="true" aria-label="Show sources"><span class="switch__dot"></span></button>
-        </div>
-        <p class="field__help" id="callsNote">Calls used today from this browser: 0.</p>
       </section>
 
       <section class="field">
-        <div class="field__label" data-i18n="keysTitle">Keys</div>
-        <p class="field__help" data-i18n="keysHelp">Paste any key into any slot; the app files it in the right place. The first key is the primary one and the rest are optional — it uses whatever is available.</p>
-        <div class="key-list" id="keyList"></div>
-        <p class="field__warn" data-i18n="keyWarn">Keys are stored in this browser only (localStorage) and never sent anywhere except the key owner's own service.</p>
-        <div class="privacy-note">
-          <strong data-i18n="privacyTitle">Everything stays on this device</strong>
-          <p data-i18n="privacyBody">Chats, memory and keys are stored in this browser only. No server sees them. The only thing that leaves is the request you send, and it goes to the owner of the key you pasted.</p>
+        <div class="field__label">Telegram</div>
+        <p class="field__help" id="tgHelp2">Telegram is not connected yet. When the server is live, this is where you link your number.</p>
+        <div class="tg-row" id="tgRow2" hidden>
+          <input id="tgPhone2" class="input" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="+20 100 123 4567" aria-label="Phone number with country code" />
+          <button class="btn btn--ghost tg-row__btn" id="tgConnect2" type="button">Connect</button>
         </div>
+        <p class="field__note" id="tgNote2" role="status" hidden></p>
       </section>
 
       <details class="adv">
@@ -240,6 +240,11 @@ try {
           <textarea id="personaInput" class="input input--area" rows="3" placeholder="For example: keep answers short and explain in clinical terms."></textarea>
         </label>
       </details>
+
+      <div class="privacy-note">
+        <strong data-i18n="privacyTitle">Everything stays on this device</strong>
+        <p data-i18n="privacyBody">Chats, memory and keys are stored in this browser only. No server sees them. The only thing that leaves is the request you send, and it goes to the owner of the key you pasted.</p>
+      </div>
 
       <p class="modal__status" id="settingsStatus" role="status"></p>
       <div class="modal__actions">
@@ -317,7 +322,9 @@ try {
     <h1 class="onboard__title">Connect Telegram</h1>
     <p class="onboard__sub">Talk to Verity from Telegram. You can also do this later from Settings.</p>
 
-    <div class="onboard__card">
+    <p class="onboard__note" id="tgQuiet">Telegram isn't connected yet. When the server is live, this step will ask for your number. You can skip it until then.</p>
+
+    <div class="onboard__card" id="tgCard" hidden>
       <label class="onboard__field" for="tgPhone">
         <span class="onboard__label">Phone number</span>
         <input id="tgPhone" class="input onboard__input" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="+20 100 123 4567" />
