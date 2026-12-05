@@ -220,7 +220,7 @@
     queries.forEach(function (term) {
       tasks.push(wiki(term));
       tasks.push(ddg(term));
-      if (key || serverSearch()) tasks.push(serper(term, key));
+      if (!o.localOnly && (key || serverSearch())) tasks.push(serper(term, key));
     });
     if (medical) tasks.push(pubmed(queries[0]));
 
@@ -309,7 +309,7 @@
       pub = pub.then(function (previous) { return clinicalPubMed(q).then(function (next) { return previous.concat(next); }); });
     });
     tasks.push(pub);
-    if (key || serverSearch()) queries.slice(0, 2).forEach(function (q) { tasks.push(clinicalGoogle(q, key)); });
+    if (!o.localOnly && (key || serverSearch())) queries.slice(0, 2).forEach(function (q) { tasks.push(clinicalGoogle(q, key)); });
     return Promise.all(tasks.map(function (p) { return p.catch(function () { return []; }); })).then(function (groups) {
       var seen = new Set(), out = [];
       // Keep both official search excerpts and actual abstracts; neither is full-text review.
@@ -323,7 +323,7 @@
       var google = out.filter(function (r) { return r.evidenceType === "search excerpt"; }).slice(0, 4);
       var pubmed = out.filter(function (r) { return r.evidenceType === "abstract"; }).slice(0, 4);
       return { queries: queries, results: google.concat(pubmed), attempted: true,
-        googleConfigured: !!key || serverSearch(), googleResults: google.length, pubmedResults: pubmed.length };
+        googleConfigured: !o.localOnly && (!!key || serverSearch()), googleResults: google.length, pubmedResults: pubmed.length };
     });
   };
   W.trustedClinical = trustedClinical;
