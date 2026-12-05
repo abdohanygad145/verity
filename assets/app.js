@@ -1523,7 +1523,7 @@
       if ((err && err.aborted) || (state.controller && state.controller.signal.aborted)) { assistantMsg.interrupted = true; return; }
       assistantMsg.error = (err && err.code) || "unknown";
       assistantMsg.errorText = (err && err.detail) || "";
-      if (assistantMsg.error === "nokey") openSettings();
+      // Display the response error in chat; never interrupt the user with API settings.
     }).then(function (res) {
       if (state.controller && state.controller.signal.aborted) assistantMsg.interrupted = true;
       if (!assistantMsg.interrupted && res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
@@ -2075,9 +2075,7 @@
       if (ev.key === "Enter") { ev.preventDefault(); savePastedKey(); }
     });
 
-    if (el.input) el.input.addEventListener("click", function () {
-      if (!hasAnyKey()) openSettings();
-    });
+    // Focus the composer without opening the optional legacy API settings.
 
     if (el.sourcesToggle) el.sourcesToggle.addEventListener("click", function () {
       var on = el.sourcesToggle.getAttribute("aria-checked") !== "true";
