@@ -34,3 +34,7 @@ CREATE TABLE IF NOT EXISTS study_operations (
  remaining INTEGER NOT NULL CHECK(remaining>=0), expires INTEGER NOT NULL, files INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS study_operation_expiry ON study_operations(expires);
+
+CREATE TABLE IF NOT EXISTS runtime_settings (key TEXT PRIMARY KEY,value TEXT NOT NULL,updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS blocked_users (user_id TEXT PRIMARY KEY,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS personal_memory (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,revision INTEGER NOT NULL,key_version INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,updated INTEGER NOT NULL);
