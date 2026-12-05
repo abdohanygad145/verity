@@ -86,7 +86,8 @@
   cooldown = loadCooldowns();
 
   function coolDown(id, seconds) {
-    var secs = Math.max(30, Math.min(seconds || 60, 3600));
+    var ms = global.VerityRetry && seconds != null ? global.VerityRetry.parseRetryAfterMs(seconds) : null;
+    var secs = ms != null ? Math.ceil(ms / 1000) : Math.max(30, Math.min(Number(seconds) || 60, 3600));
     cooldown[id] = Date.now() + secs * 1000;
     saveCooldowns();
   }
