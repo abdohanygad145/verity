@@ -7,7 +7,9 @@
 <title>Verity</title>
 <meta name="description" content="Verity: a quiet chat workspace for studying. Study with lecture files, AI skills and optional cloud services." />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233f5d55'/%3E%3Cpath d='M9 12h14M9 17h9M9 22h12' stroke='%23fff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+<meta name="referrer" content="no-referrer" />
 <meta name="theme-color" content="#0b0b0d" />
+<link rel="manifest" href="manifest.webmanifest" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov https://verity.verity-study.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
 <script src="assets/theme.js"></script>
 <link rel="stylesheet" href="assets/fonts.css" />
@@ -39,6 +41,8 @@
     <nav class="chat-list" id="chatList" aria-label="Chat list"></nav>
 
     <div class="sidebar__foot">
+      <a class="foot-btn" href="dashboard.html">Learning dashboard</a>
+      <a class="foot-btn" id="cloudLogin" href="/auth/login" hidden>Sign in with Google</a>
       <button class="foot-btn" id="skillsBtn" type="button">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H19v3H6.5"/></svg>
         <span data-i18n="skills">Skills</span>
@@ -241,9 +245,18 @@
         </label>
       </details>
 
-      <div class="privacy-note">
-        <strong data-i18n="privacyTitle">Everything stays on this device</strong>
-        <p data-i18n="privacyBody">Chats, memory and keys are stored in this browser only. No server sees them. The only thing that leaves is the request you send, and it goes to the owner of the key you pasted.</p>
+      <section class="privacy-note" id="cloudPanel" hidden>
+<strong>Cloud workspace</strong>
+<p>Cloud backup is explicit. Local chats remain on this browser and may be visible to other device users. Only sync your own study data. Attachments are text previews, not original files. Never sync identifiable patient information.</p>
+<div class="vault-actions"><button type="button" class="btn btn--ghost" id="cloudSave">Save cloud copy</button><button type="button" class="btn btn--ghost" id="cloudLoad">Restore cloud copy</button><button type="button" class="btn btn--ghost" id="cloudLogout">Sign out</button><button type="button" class="btn btn--ghost" id="cloudDelete">Delete cloud account</button></div><p id="cloudStatus" role="status"></p>
+</section>
+<section class="privacy-note" aria-label="Encrypted key vault">
+<strong>Encrypted key vault</strong><p>Keys are session-only by default. Save them encrypted with a unique passphrase of at least 12 characters. Unlock on each visit. Saving Settings does not update the encrypted vault; use Encrypt &amp; save keys after changes. This protects stored keys, not an unlocked browser.</p>
+<label for="vaultPass">Vault passphrase</label><input id="vaultPass" class="input" type="password" autocomplete="off" minlength="12" maxlength="1024" />
+<div class="vault-actions"><button type="button" class="btn btn--ghost" id="vaultSave">Encrypt &amp; save keys</button><button type="button" class="btn btn--ghost" id="vaultUnlock">Unlock saved keys</button><button type="button" class="btn btn--ghost" id="vaultForget">Forget saved keys</button></div><p id="vaultStatus" role="status"></p></section>
+<div class="privacy-note">
+        <strong data-i18n="privacyTitle">Data and privacy</strong>
+        <p data-i18n="privacyBody">Chats and memory are stored locally without application-level encryption. Requests and selected file content may go to model providers or the guest Worker; queries may go to search services. Never upload identifiable patient information.</p>
       </div>
 
       <p class="modal__status" id="settingsStatus" role="status"></p>
@@ -353,6 +366,7 @@
 <script src="assets/agent.js"></script>
 <script src="assets/exam.js"></script>
 <script src="assets/visuals.js"></script>
+<script src="assets/vault.js"></script>
 <script src="assets/app.js"></script>
 </body>
 </html>

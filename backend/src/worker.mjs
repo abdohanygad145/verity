@@ -1,0 +1,190 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+// Same-origin staging backend. No third-party credentials are returned to clients.
+// Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
+const enc = new TextEncoder(), dec = new TextDecoder();
+const GOOGLE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"), { timeoutDuration: 8000, cooldownDuration: 30000 });
+const SESSION = "__Host-verity_session", FLOW = "__Host-verity_flow";
+const MAX_BODY = 2 * 1024 * 1024, MAX_WORKSPACE = 480 * 1024;
+const AUTH_SECONDS = 24 * 60 * 60;
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov https://verity.verity-study.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+function now(){return Math.floor(Date.now()/1000);}
+function fail(status,code){const e=Error(code);e.status=status;throw e;}
+function b64(data){let s="";for(let i=0;i<data.length;i+=16384)s+=String.fromCharCode(...data.subarray(i,i+16384));return btoa(s);}
+function unb64(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0));}
+function b64url(data){return b64(data).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");}
+function random(){return b64url(crypto.getRandomValues(new Uint8Array(32)));}
+async function hash(s){return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(s))));}
+function bounded(raw,fallback,min,max){const n=Number(raw);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;}
+function cookie(req,name){return (req.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1)||"";}
+function cookieValue(name,value,maxAge){return name+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+maxAge;}
+function protect(response,api=true){
+ const h=new Headers(response.headers);
+ h.set("X-Content-Type-Options","nosniff");h.set("X-Frame-Options","DENY");
+ h.set("Referrer-Policy","no-referrer");h.set("Cross-Origin-Opener-Policy","same-origin");
+ h.set("Permissions-Policy","camera=(), microphone=(), geolocation=(), payment=()");
+ h.set("Strict-Transport-Security","max-age=31536000");h.set("Content-Security-Policy",CSP);
+ if(api)h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
+}
+function json(data,status=200,extra={}){return protect(new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8",...extra}}));}
+function redirect(url,cookies=[]){const h=new Headers({Location:url});cookies.forEach(c=>h.append("Set-Cookie",c));return protect(new Response(null,{status:303,headers:h}));}
+function sameOrigin(req,env){if(req.headers.get("Origin")!==env.APP_ORIGIN)fail(403,"origin_rejected");}
+async function body(req,limit=MAX_BODY){
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers.get("Content-Type")||""))fail(415,"json_required");
+ if(Number(req.headers.get("Content-Length")||0)>limit)fail(413,"too_big");
+ if(!req.body)fail(400,"missing_body");
+ const reader=req.body.getReader();let parts=[],size=0;
+ try{for(;;){const r=await reader.read();if(r.done)break;size+=r.value.byteLength;if(size>limit){await reader.cancel();fail(413,"too_big");}parts.push(r.value);}}finally{reader.releaseLock();}
+ const all=new Uint8Array(size);let pos=0;for(const p of parts){all.set(p,pos);pos+=p.byteLength;}
+ try{const o=JSON.parse(dec.decode(all));if(!o||typeof o!=="object"||Array.isArray(o))fail(400,"bad_request");return o;}catch(_){fail(400,"bad_json");}
+}
+async function session(req,env){
+ const raw=cookie(req,SESSION);if(!/^[A-Za-z0-9_-]{43}$/.test(raw))return null;
+ return env.DB.prepare("SELECT user_id AS id, token_hash FROM sessions WHERE token_hash=? AND expires>?").bind(await hash(raw),now()).first();
+}
+function requireUser(u){if(!u)fail(401,"sign_in_required");return u;}
+async function ipId(req,env){
+ const secret=env.QUOTA_SECRET;
+ if(typeof secret!=="string"||secret.length<32)fail(503,"not_configured");
+ const ip=req.headers.get("CF-Connecting-IP")||"unknown";
+ const key=await crypto.subtle.importKey("raw",enc.encode(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return b64url(new Uint8Array(await crypto.subtle.sign("HMAC",key,enc.encode(ip))));
+}
+async function reserve(env,kind,id,limit,period=86400){
+ const time=now(),window=Math.floor(time/period),bucket=kind+":"+window+":"+id;
+ const row=await env.DB.prepare("INSERT INTO quota(bucket,used,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET used=used+1 WHERE used<? RETURNING used").bind(bucket,(window+1)*period+3600,limit).first();
+ if(!row)fail(429,"daily_limit");return row.used;
+}
+async function login(req,env){
+ if(!env.GOOGLE_CLIENT_ID||!env.GOOGLE_CLIENT_SECRET)fail(503,"sign_in_unavailable");
+ await reserve(env,"oauth",await ipId(req,env),12,600);
+ const state=random(),nonce=random(),verifier=random();
+ await env.DB.prepare("INSERT INTO oauth_flows(state_hash,nonce,verifier,expires) VALUES(?,?,?,?)").bind(await hash(state),nonce,verifier,now()+600).run();
+ const u=new URL("https://accounts.google.com/o/oauth2/v2/auth");
+ u.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:env.APP_ORIGIN+"/auth/callback",response_type:"code",scope:"openid email",state,nonce,code_challenge:await hash(verifier),code_challenge_method:"S256"}).toString();
+ return redirect(u.href,[cookieValue(FLOW,state,600)]);
+}
+async function callback(req,env,url){
+ const state=url.searchParams.get("state")||"",code=url.searchParams.get("code")||"";
+ if(!/^[A-Za-z0-9_-]{43}$/.test(state)||state!==cookie(req,FLOW)||!code||code.length>4096)fail(400,"invalid_login_state");
+ const flow=await env.DB.prepare("DELETE FROM oauth_flows WHERE state_hash=? AND expires>? RETURNING nonce,verifier").bind(await hash(state),now()).first();
+ if(!flow)fail(400,"expired_login");
+ const response=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({code,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET,redirect_uri:env.APP_ORIGIN+"/auth/callback",grant_type:"authorization_code",code_verifier:flow.verifier}),signal:AbortSignal.timeout(15000),redirect:"error"});
+ if(!response.ok)fail(401,"login_failed");const token=await response.json();
+ if(typeof token.id_token!=="string"||token.id_token.length>20000)fail(401,"login_failed");
+ let claims;try{claims=(await jwtVerify(token.id_token,GOOGLE_KEYS,{issuer:["https://accounts.google.com","accounts.google.com"],audience:env.GOOGLE_CLIENT_ID,algorithms:["RS256"],requiredClaims:["sub","exp","iat","nonce"],maxTokenAge:"10m",clockTolerance:30})).payload;}catch(_){fail(401,"invalid_identity");}
+ if(claims.nonce!==flow.nonce||claims.email_verified!==true||typeof claims.sub!=="string"||!/^[A-Za-z0-9_-]{1,255}$/.test(claims.sub)||(claims.azp&&claims.azp!==env.GOOGLE_CLIENT_ID))fail(401,"invalid_identity");
+ const id="google:"+claims.sub,raw=random(),old=await session(req,env);
+ if(old)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(old.token_hash).run();
+ await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO users(id,created) VALUES(?,?)").bind(id,now()),env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)").bind(await hash(raw),id,now()+AUTH_SECONDS)]);
+ return redirect(env.APP_ORIGIN+"/index.html",[cookieValue(FLOW,"",0),cookieValue(SESSION,raw,AUTH_SECONDS)]);
+}
+async function dataKey(env,version,usage){
+ if(![1,2,3].includes(version))fail(503,"key_unavailable");
+ let raw;try{raw=unb64(env["DATA_KEY_V"+version]||"");}catch(_){fail(503,"key_unavailable");}
+ if(raw.length!==32)fail(503,"key_unavailable");
+ return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},false,[usage]);
+}
+function aad(uid,revision,version){return enc.encode(JSON.stringify(["verity-workspace",uid,revision,version]));}
+async function seal(env,uid,revision,value){
+ const version=bounded(env.DATA_KEY_VERSION,1,1,3),iv=crypto.getRandomValues(new Uint8Array(12));
+ const bytes=enc.encode(JSON.stringify(value));if(bytes.length>MAX_WORKSPACE)fail(413,"workspace_too_big");
+ const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:aad(uid,revision,version),tagLength:128},await dataKey(env,version,"encrypt"),bytes);
+ return {version,iv:b64(iv),ciphertext:b64(new Uint8Array(cipher))};
+}
+async function openWorkspace(env,uid,row){
+ const value=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(row.iv),additionalData:aad(uid,row.revision,row.key_version),tagLength:128},await dataKey(env,row.key_version,"decrypt"),unb64(row.ciphertext));
+ return JSON.parse(dec.decode(value));
+}
+async function workspace(req,env,u){
+ requireUser(u);
+ if(req.method==="GET"){
+   const row=await env.DB.prepare("SELECT revision,key_version,iv,ciphertext FROM user_workspace WHERE user_id=?").bind(u.id).first();
+   return json(row?{revision:row.revision,workspace:await openWorkspace(env,u.id,row)}:{revision:0,workspace:null});
+ }
+ sameOrigin(req,env);
+ if(req.method==="DELETE"){await env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id).run();return json({ok:true});}
+ if(req.method!=="PUT")fail(405,"method_not_allowed");
+ await reserve(env,"workspace",u.id,100);
+ const b=await body(req,MAX_WORKSPACE+2048),revision=b.revision;
+ if(!Number.isInteger(revision)||revision<0||revision>1e9||!b.workspace||typeof b.workspace!=="object"||Array.isArray(b.workspace))fail(400,"bad_workspace");
+ // Never accept API keys, passwords or an arbitrary localStorage snapshot.
+ const w={chats:b.workspace.chats,memory:b.workspace.memory};
+ if(!Array.isArray(w.chats)||!Array.isArray(w.memory)||w.chats.length>200||w.memory.length>300)fail(400,"bad_workspace");
+ const s=await seal(env,u.id,revision+1,w);
+ const row=revision===0?await env.DB.prepare("INSERT INTO user_workspace(user_id,revision,key_version,iv,ciphertext,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING RETURNING revision").bind(u.id,1,s.version,s.iv,s.ciphertext,now()).first():await env.DB.prepare("UPDATE user_workspace SET revision=?,key_version=?,iv=?,ciphertext=?,updated=? WHERE user_id=? AND revision=? RETURNING revision").bind(revision+1,s.version,s.iv,s.ciphertext,now(),u.id,revision).first();
+ if(!row)fail(409,"revision_conflict");return json({ok:true,revision:row.revision});
+}
+function modelPayload(b,guest){
+ if(!Array.isArray(b.messages)||b.messages.length<1||b.messages.length>32)fail(400,"bad_messages");
+ let chars=0,images=0;
+ const contents=b.messages.map(m=>{
+   if(!m||!["user","assistant"].includes(m.role)||typeof m.content!=="string"||m.content.length>100000)fail(400,"bad_messages");
+   chars+=m.content.length;const parts=[{text:m.content}];
+   if(m.images!==undefined){if(!Array.isArray(m.images)||m.images.length>5||guest&&m.images.length)fail(400,"bad_images");for(const img of m.images){images++;const match=typeof img==="string"&&/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(img);if(!match||img.length>500000||images>5)fail(400,"bad_images");parts.push({inlineData:{mimeType:"image/"+match[1],data:match[2]}});}}
+   return {role:m.role==="assistant"?"model":"user",parts};
+ });
+ if(chars>(guest?18000:120000)||contents[contents.length-1].role!=="user")fail(413,"too_big");
+ const system=typeof b.system==="string"?b.system.slice(0,20000):"";
+ const maxOutputTokens=bounded(b.maxTokens,guest?1800:4096,128,guest?2500:16000);
+ const temperature=typeof b.temperature==="number"&&Number.isFinite(b.temperature)?Math.min(1,Math.max(0,b.temperature)):0.2;
+ return {contents,systemInstruction:{parts:[{text:"Educational study assistant. Do not fabricate sources or claim verification without evidence. No individualized medical diagnosis or treatment. "+(guest?"":system)}]},generationConfig:{temperature,maxOutputTokens}};
+}
+async function model(req,env,u,legacy=false){
+ sameOrigin(req,env);
+ if(!u&&(!legacy||env.ALLOW_GUEST!=="true"))fail(401,"sign_in_required");
+ const b=await body(req),guest=!u,payload=modelPayload(b,guest);
+ const modelName=(!guest&&b.tier==="deep"&&env.GEMINI_MODEL_DEEP)||env.GEMINI_MODEL;
+ if(typeof modelName!=="string"||!/^gemini-[A-Za-z0-9._-]+$/.test(modelName))fail(503,"model_unavailable");
+ const keys=[env.GEMINI_API_KEY,env.GEMINI_API_KEY_BACKUP].filter(k=>typeof k==="string"&&k.length>10);
+ if(!keys.length)fail(503,"model_unavailable");
+ const id=u?u.id:"guest:"+await ipId(req,env);
+ for(let i=0;i<keys.length;i++){
+   await reserve(env,"model-user",id,guest?5:bounded(env.USER_DAILY_CALLS,40,1,1000));
+   await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,200,1,100000));
+   let res;try{res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(modelName)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":keys[i]},body:JSON.stringify(payload),signal:AbortSignal.timeout(45000),redirect:"error"});}catch(_){if(i+1<keys.length)continue;fail(503,"model_unavailable");}
+   if(!res.ok){if((res.status===429||res.status>=500)&&i+1<keys.length)continue;fail(res.status===429?429:503,res.status===429?"daily_limit":"model_unavailable");}
+   const j=await res.json(),candidate=j.candidates?.[0];
+   if(candidate?.finishReason!=="STOP")fail(502,"incomplete_answer");
+   const text=(candidate.content?.parts||[]).filter(p=>!p.thought&&typeof p.text==="string").map(p=>p.text).join("").trim();
+   if(!text||text.length>100000)fail(502,"empty_answer");
+   return json({text,guest,deep:false,provider:"server-gemini",model:modelName,sources:[]});
+ }
+ fail(503,"model_unavailable");
+}
+const medicalSites="(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
+async function search(req,env,u){
+ sameOrigin(req,env);requireUser(u);if(!env.SERPER_API_KEY)fail(503,"search_unavailable");
+ const b=await body(req,4096);if(typeof b.q!=="string"||b.q.length<3||b.q.length>200||/@|https?:\/\/|\b\d{7,}\b/i.test(b.q))fail(400,"bad_query");
+ await reserve(env,"search-user",u.id,30);await reserve(env,"search-global","all",200);
+ const r=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"Content-Type":"application/json","X-API-KEY":env.SERPER_API_KEY},body:JSON.stringify({q:b.q+(b.medical?" "+medicalSites:""),num:8}),signal:AbortSignal.timeout(12000),redirect:"error"});
+ if(!r.ok)fail(503,"search_unavailable");const j=await r.json();
+ const results=(Array.isArray(j.organic)?j.organic:[]).slice(0,8).filter(x=>x&&typeof x.link==="string"&&x.link.startsWith("https://")).map(x=>({title:String(x.title||"").slice(0,200),link:x.link.slice(0,2000),snippet:String(x.snippet||"").slice(0,900),date:String(x.date||"").slice(0,100)}));
+ return json({organic:results});
+}
+async function route(req,env){
+ const url=new URL(req.url),p=url.pathname,m=req.method;
+ if(!env.APP_ORIGIN||url.origin!==env.APP_ORIGIN)fail(403,"wrong_origin");
+ if(p==="/auth/login"&&m==="GET")return login(req,env);
+ if(p==="/auth/callback"&&m==="GET")return callback(req,env,url);
+ if(!p.startsWith("/api/")){
+   if(p.startsWith("/auth/"))fail(404,"not_found");
+   if(!["GET","HEAD"].includes(m))fail(405,"method_not_allowed");
+   return protect(await env.ASSETS.fetch(req),false);
+ }
+ const u=await session(req,env);
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,advanced:!!(u&&env.GEMINI_API_KEY&&env.GEMINI_MODEL),search:!!(u&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:env.ALLOW_GUEST==="true"});
+ if(p==="/api/logout"&&m==="POST"){sameOrigin(req,env);if(u)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(u.token_hash).run();return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
+ if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
+ if(p==="/api/workspace")return workspace(req,env,u);
+ if(p==="/api/model"&&m==="POST")return model(req,env,u);
+ if(p==="/api/chat"&&m==="POST")return model(req,env,u,true);
+ if(p==="/api/search"&&m==="POST")return search(req,env,u);
+ if(p==="/api/feedback"&&m==="POST"){sameOrigin(req,env);requireUser(u);const b=await body(req,1024);if(!["incorrect","unsupported_source","unclear","other"].includes(b.category))fail(400,"bad_feedback");await reserve(env,"feedback",u.id,20);await env.DB.prepare("INSERT INTO feedback(id,user_id,category,created) VALUES(?,?,?,?)").bind(random(),u.id,b.category,now()).run();return json({ok:true});}
+ fail(404,"not_found");
+}
+export { modelPayload, seal, openWorkspace, reserve, sameOrigin, body };
+export default {
+ async fetch(req,env){try{return await route(req,env);}catch(e){const status=Number.isInteger(e.status)&&e.status>=400&&e.status<=599?e.status:500;return json({error:status===500?"internal_error":e.message},status);}},
+ async scheduled(_event,env,ctx){const cutoff=now();ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff)]));}
+};

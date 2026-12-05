@@ -12,8 +12,9 @@
 
   var MAX_TEXT_CHARS = 200000;
   var MAX_IMAGE_SIDE = 1400;
-  var MAX_PDF_SCAN_PAGES = 40;
-  var MAX_PDF_IMAGE_PAGES = 3;
+  var MAX_PDF_SCAN_PAGES = 120;
+  var HARD_PDF_LIMIT = 300;
+  var MAX_PDF_IMAGE_PAGES = 5;
 
   function uid() { return Math.random().toString(36).slice(2, 10); }
 
@@ -156,11 +157,15 @@
     var count = dv.getUint16(eocd + 10, true);
     var cdOffset = dv.getUint32(eocd + 16, true);
     var p = cdOffset;
+    var MAX_XML=8*1024*1024;
+    if(count>10000||cdOffset>=buffer.byteLength)throw Error("zip: archive limits exceeded");
 
     for (var n = 0; n < count; n++) {
+      if(p+46>buffer.byteLength)throw Error("zip: truncated directory");
       if (dv.getUint32(p, true) !== 0x02014b50) break;
       var method = dv.getUint16(p + 10, true);
       var compSize = dv.getUint32(p + 20, true);
+      var expandedSize = dv.getUint32(p + 24, true);
       var nameLen = dv.getUint16(p + 28, true);
       var extraLen = dv.getUint16(p + 30, true);
       var commentLen = dv.getUint16(p + 32, true);
@@ -169,6 +174,7 @@
       var name = new TextDecoder("utf-8").decode(nameBytes);
 
       if (name === wantedName) {
+        if(expandedSize>MAX_XML||compSize>MAX_XML||localOffset+30>buffer.byteLength)throw Error("zip: document too large or invalid");
         var lh = localOffset;
         if (dv.getUint32(lh, true) !== 0x04034b50) throw new Error("zip: bad local header");
         var lNameLen = dv.getUint16(lh + 26, true);
@@ -182,7 +188,13 @@
         if (method === 8 && typeof DecompressionStream !== "undefined") {
           var ds = new DecompressionStream("deflate-raw");
           var stream = new Blob([data]).stream().pipeThrough(ds);
-          return new Response(stream).text();
+          return (async function(){
+            var reader=stream.getReader(),chunks=[],total=0;
+            try{for(;;){var r=await reader.read();if(r.done)break;total+=r.value.byteLength;if(total>MAX_XML){await reader.cancel();throw Error("zip: expanded document too large");}chunks.push(r.value);}}
+            finally{reader.releaseLock();}
+            var result=new Uint8Array(total),at=0;chunks.forEach(function(c){result.set(c,at);at+=c.byteLength;});
+            return new TextDecoder("utf-8").decode(result);
+          })();
         }
         throw new Error("zip: unsupported compression " + method);
       }
@@ -213,10 +225,10 @@
     lib.GlobalWorkerOptions.workerSrc = "assets/vendor/pdf.worker.min.js";
 
     var doc = null;
-    return lib.getDocument({ data: new Uint8Array(buffer) }).promise
+    return lib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false, enableXfa: false }).promise
       .then(function (d) {
         doc = d;
-        var limit = (opts && opts.maxPages) || MAX_PDF_SCAN_PAGES;
+        var limit = Math.min(HARD_PDF_LIMIT, Math.max(1, Number((opts && opts.maxPages) || MAX_PDF_SCAN_PAGES) || MAX_PDF_SCAN_PAGES));
         var pages = Math.min(d.numPages, limit);
         var texts = [];
         var chain = Promise.resolve();
@@ -240,20 +252,20 @@
             truncated: d.numPages > pages,
             lowTextPages: lowText
           };
-          var enough = text.length > Math.max(120, 60 * pages);
+          var enough = lowText === 0 && text.length > Math.max(120, 60 * pages);
           if (enough) {
             return { text: text, pages: d.numPages, pagesRead: pages, truncated: info.truncated, lowTextPages: lowText, images: [] };
           }
           // صفحات مش فيها نص (سكان) → نبعتها صور للموديل اللي بيقرا صور
           var imgs = [];
           var imgChain = Promise.resolve();
-          var n = Math.min(d.numPages, MAX_PDF_IMAGE_PAGES);
-          for (var i = 1; i <= n; i++) {
+          var imagePages = texts.map(function(t,i){return t.replace(/\s/g, "").length < 20 ? i+1 : 0;}).filter(Boolean).slice(0, MAX_PDF_IMAGE_PAGES);
+          for (var i = 0; i < imagePages.length; i++) {
             (function (pageNo) {
               imgChain = imgChain.then(function () {
                 return doc.getPage(pageNo).then(function (page) {
                   var vp = page.getViewport({ scale: 1 });
-                  var scale = Math.min(2, 1500 / vp.width);
+                  var scale = Math.min(2, 1500 / Math.max(vp.width,vp.height));
                   var v = page.getViewport({ scale: scale });
                   var canvas = document.createElement("canvas");
                   canvas.width = Math.round(v.width);
@@ -264,16 +276,15 @@
                     });
                 });
               });
-            })(i);
+            })(imagePages[i]);
           }
           return imgChain.then(function () {
             return { text: text, pages: d.numPages, pagesRead: pages, truncated: info.truncated, lowTextPages: lowText, images: imgs };
           });
         });
       })
-      .then(function (r) {
-        if (doc && doc.destroy) { try { doc.destroy(); } catch (e) {} }
-        return r;
+      .finally(function () {
+        if (doc && doc.destroy) { try { Promise.resolve(doc.destroy()).catch(function(){}); } catch (e) {} }
       });
   }
 
@@ -288,7 +299,7 @@
       mime: file.type || ""
     };
 
-    if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/.test(lower)) {
+    if (/^image\/(?:png|jpeg|webp|gif|bmp)$/.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/.test(lower)) {
       return readAsDataURL(file)
         .then(function (url) { return downscale(url, MAX_IMAGE_SIDE, 0.85); })
         .then(function (url) {
@@ -313,7 +324,7 @@
           }
           base.pages = r.pages;
           base.pagesRead = r.pagesRead;
-          base.truncated = !!r.truncated;
+          base.truncated = !!r.truncated || (r.text || "").length > MAX_TEXT_CHARS;
           base.lowTextPages = r.lowTextPages || 0;
           return base;
         });

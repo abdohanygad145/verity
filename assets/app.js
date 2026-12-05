@@ -15,11 +15,15 @@
   var LS_CHATS = "zill.chats.v1";
   var LS_UI = "zill.ui.v1";
   var LS_MEMORY = "zill.memory.v1";
+  var LS_VAULT = "verity.keys.encrypted.v1";
+  var migratedLegacyKeys = false;
+  var hydrationJobs = [], hydrating = true;
 
   var DEFAULT_SETTINGS = {
     keys: (function () {
       var k = {};
       Object.keys(P.registry).forEach(function (id) { k[id] = ""; });
+      k.search = "";
       return k;
     })(),
     temperature: 0.7,
@@ -120,11 +124,11 @@
       clearAll: "امسح الكل",
       confirmClear: "تمسح كل الذاكرة؟",
       memoryCleared: "الذاكرة اتمسحت",
-      privacyTitle: "كل حاجة على الجهاز ده",
-      privacyBody: "المحادثات والذاكرة والمفاتيح كلها محفوظة في المتصفح ده بس، مفيش سيرفر بيعدّي عليه حاجة. الحاجة الوحيدة اللي بتطلع بره هي الطلب نفسه لما تبعته، وبيروح للمزوّد صاحب المفتاح اللي انت حاطه.",
+      privacyTitle: "البيانات والخصوصية",
+      privacyBody: "المحادثات والذاكرة محفوظة محليًا دون تشفير إضافي. الطلبات ومحتوى الملفات قد تُرسل لمزود النموذج أو خادم الضيوف، واستعلامات البحث لمحرك البحث. لا ترفع بيانات مرضى قابلة للتعريف.",
       keysTitle: "المفاتيح",
       keysHelp: "حط أي مفتاح عندك في أي خانة، والتطبيق بيحفظه في مكانه الصح لوحده. المفتاح الأول هو الأساسي، والباقي اختياري — التطبيق بيستخدم اللي متاح.",
-      keyWarn: "المفاتيح بتتخزن في المتصفح ده بس (localStorage)، ومش بتبعت لأي حد غير صاحب المفتاح نفسه.",
+      keyWarn: "المفاتيح في الذاكرة أثناء الجلسة فقط افتراضيًا؛ يمكنك حفظها في خزنة مشفرة اختيارية.",
       keySaved: "متسجل",
       keyEmpty: "فاضي",
       keyMoved: "المفتاح ده اتحفظ في خانته الصح.",
@@ -222,11 +226,11 @@
       clearAll: "Clear all",
       confirmClear: "Clear all memory?",
       memoryCleared: "Memory cleared",
-      privacyTitle: "Everything stays on this device",
-      privacyBody: "Chats, memory and keys are stored in this browser only. No server sees them. The only thing that leaves is the request you send, and it goes to the owner of the key you pasted.",
+      privacyTitle: "Data and privacy",
+      privacyBody: "Chats and memory are stored locally without application-level encryption. Requests and selected file content may go to model providers or the guest Worker; queries may go to search services. Never upload identifiable patient information.",
       keysTitle: "Keys",
       keysHelp: "Paste any key into any slot; the app files it in the right place. The first key is the primary one and the rest are optional — it uses whatever is available.",
-      keyWarn: "Keys are stored in this browser only (localStorage) and never sent anywhere except the key owner's own service.",
+      keyWarn: "Keys stay in memory for this session by default. Optional encrypted vault storage requires a passphrase.",
       keySaved: "saved",
       keyEmpty: "empty",
       keyMoved: "That key was moved to its own slot.",
@@ -447,6 +451,11 @@
       Object.keys(P.registry).forEach(function (k) { out.keys[k] = String(saved.keys[k] || ""); });
       out.keys.search = String(saved.keys.search || "");
     }
+    if (saved.keys && Object.keys(saved.keys).some(function(k){return !!saved.keys[k];})) {
+      migratedLegacyKeys = true;
+      var clean = Object.assign({}, saved); delete clean.keys;
+      if (!writeJSON(LS_SETTINGS, clean)) { try { localStorage.removeItem(LS_SETTINGS); } catch (_) {} }
+    }
     out.showSources = saved.showSources !== false;
     if (typeof saved.temperature === "number") out.temperature = saved.temperature;
     if (typeof saved.maxTokens === "number") out.maxTokens = saved.maxTokens;
@@ -458,9 +467,10 @@
   function loadUI() {
     var saved = readJSON(LS_UI, {}) || {};
     return {
-      lang: "en",
+      lang: saved.lang === "ar" ? "ar" : "en",
       theme: saved.theme === "light" ? "light" : "dark",
-      readAloud: !!saved.readAloud
+      readAloud: !!saved.readAloud,
+      deep: !!saved.deep
     };
   }
 
@@ -473,9 +483,9 @@
       (c.messages || []).forEach(function (m) {
         (m.attachments || []).forEach(function (a) {
           if (a && a.fullText && a.id && F.loadFullText) {
-            F.loadFullText(a.id).then(function (t) {
+            hydrationJobs.push(F.loadFullText(a.id).then(function (t) {
               if (t) { a.text = t; a.fullText = false; }
-            });
+            }).catch(function(){}));
           }
         });
       });
@@ -564,7 +574,7 @@
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushChats, 250);
   }
-  function saveSettings() { if (!writeJSON(LS_SETTINGS, state.settings)) toast(state.ui.lang === "ar" ? "تعذّر حفظ الإعدادات." : "Settings could not be saved."); }
+  function saveSettings() { var clean = Object.assign({}, state.settings); delete clean.keys; if (!writeJSON(LS_SETTINGS, clean)) toast(state.ui.lang === "ar" ? "تعذّر حفظ الإعدادات." : "Settings could not be saved."); }
   function saveUI() { writeJSON(LS_UI, state.ui); }
 
   /* ============================================================
@@ -586,8 +596,9 @@
     toastTimer = setTimeout(function () { el.toast.hidden = true; }, 2800);
   }
 
+  function cloudModelAvailable(){return !!(window.Server&&Server.advanced&&Server.advanced());}
   function hasAnyKey() {
-    return Object.keys(state.settings.keys).some(function (k) {
+    return cloudModelAvailable() || Object.keys(state.settings.keys).some(function (k) {
       if (k === "search") return false;
       return (state.settings.keys[k] || "").trim();
     });
@@ -630,14 +641,23 @@
   }
 
   function inlineMd(s) {
-    return dropTatweel(s)
-      .replace(/`([^`\n]+)`/g, function (_, c) { return "<code>" + c + "</code>"; })
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
-      .replace(/~~([^~]+)~~/g, "<del>$1</del>")
-      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, function (_, txt, url) {
-        return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + txt + "</a>";
-      });
+    function emphasis(x) {
+      return x.replace(/\x60([^\x60\n]+)\x60/g,function(_,c){return "<code>"+c+"</code>";})
+        .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
+        .replace(/(^|[\s(])\*([^*\n]+)\*/g,"$1<em>$2</em>")
+        .replace(/~~([^~]+)~~/g,"<del>$1</del>");
+    }
+    var text=dropTatweel(s),out="",last=0,m,re=/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+    while((m=re.exec(text))){
+      out+=emphasis(text.slice(last,m.index));last=re.lastIndex;
+      var url=m[2].replace(/&amp;/g,"&");
+      try{
+        var parsed=new URL(url);
+        if(!/^https?:$/.test(parsed.protocol)||parsed.username||parsed.password||/[<>"'\u0000-\u0020]/.test(url))throw Error("Unsafe URL");
+        out+='<a href="'+escapeHtml(parsed.href)+'" target="_blank" rel="noopener noreferrer">'+emphasis(m[1])+"</a>";
+      }catch(_){out+=emphasis(m[1]);}
+    }
+    return out+emphasis(text.slice(last));
   }
 
   var LATIN_RUN = /[A-Za-z][A-Za-z0-9+#.'’_\-]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9+#.'’_\-]*)*/g;
@@ -1288,6 +1308,27 @@
         }
       });
       actions.appendChild(copyBtn);
+      var report=document.createElement("button");
+      report.type="button";report.className="icon-btn";report.textContent="Report";
+      report.setAttribute("aria-label","Report a problem with this answer");
+      report.addEventListener("click",function(){
+        if(actions.querySelector(".feedback-panel"))return;
+        var panel=document.createElement("div");panel.className="feedback-panel";
+        var select=document.createElement("select");select.setAttribute("aria-label","Feedback category");
+        [["incorrect","Incorrect answer"],["unsupported_source","Unsupported source"],["unclear","Unclear explanation"],["other","Other"]].forEach(function(pair){var option=document.createElement("option");option.value=pair[0];option.textContent=pair[1];select.appendChild(option);});
+        var submit=document.createElement("button");submit.type="button";submit.className="btn btn--ghost";submit.textContent="Submit";
+        var cancel=document.createElement("button");cancel.type="button";cancel.className="btn btn--ghost";cancel.textContent="Cancel";
+        cancel.addEventListener("click",function(){panel.remove();});
+        submit.addEventListener("click",async function(){
+          var caps=window.Server&&Server.capabilities&&Server.capabilities();
+          if(!caps||!caps.authenticated){toast("Cloud feedback needs sign-in; no report was sent.");return;}
+          if(!confirm("Send the selected feedback category only? Your answer and files will not be sent."))return;
+          submit.disabled=true;var result=await Server.cloud("/api/feedback","POST",{category:select.value});submit.disabled=false;
+          if(result.ok){panel.remove();toast("Feedback category sent.");}else toast("Feedback failed; nothing confirmed.");
+        });
+        panel.appendChild(select);panel.appendChild(submit);panel.appendChild(cancel);actions.appendChild(panel);select.focus();
+      });
+      actions.appendChild(report);
 
       var speakBtn = document.createElement("button");
       speakBtn.type = "button";
@@ -1429,19 +1470,20 @@
     var guest = applyGuestState();
     if (el.input) el.input.placeholder = noKey && !(window.Server && Server.configured()) ? (state.ui.lang === "ar" ? "أضف مفتاح API للبدء" : "Add an API key to start") : t("placeholder");
     if (el.form) el.form.classList.toggle("is-nokey", noKey && !(window.Server && Server.configured && Server.configured()));
-    if (el.hint && guest) el.hint.textContent = "Guest mode: one answer per question, no files. Add a personal key in Settings for Deep think, files and higher limits.";
-    else if (el.hint && !guest) el.hint.textContent = t("hint");
+    if (el.hint && guest) el.hint.textContent = window.Server && Server.configured() ? "Guest mode: limited answers, no files. Sign in when available or add a personal key." : "Sign in when available or add a personal model key in Settings.";
+    else if (el.hint && cloudModelAvailable()) el.hint.textContent = "Signed-in model access · server quotas apply · avoid identifiable patient data.";
+    else if (el.hint) el.hint.textContent = t("hint");
     var hasText = el.input.value.trim().length > 0;
     var hasFiles = state.attachments.length > 0;
-    el.sendBtn.disabled = state.streaming || (!hasText && !hasFiles) || state.attachments.some(function (a) { return a.kind === "pending"; });
+    el.sendBtn.disabled = hydrating || state.streaming || (!hasText && !hasFiles) || state.attachments.some(function (a) { return a.kind === "pending"; });
     el.stopBtn.hidden = !state.streaming;
     el.input.setAttribute("aria-busy", state.streaming ? "true" : "false");
   }
 
   function requestMessages(chat) {
     var list = chat.messages.filter(function (m) {
-      return m.role === "user" || (m.role === "assistant" && m.content);
-    });
+      return m.role === "user" || (m.role === "assistant" && m.content && !m.error && !m.interrupted);
+    }).slice(-32);
 
     return list.map(function (m) {
       var content = m.content || "";
@@ -1462,6 +1504,7 @@
 
   function send(text, toolId, retrying, opts) {
     opts = opts || {};
+    if (hydrating) { toast("Restoring saved attachments. Try again shortly."); return; }
     if (state.streaming) return;
     if (state.attachments.some(function (a) { return a.kind === "pending"; })) { toast(state.ui.lang === "ar" ? "انتظر انتهاء قراءة الملفات." : "Wait for files to finish processing."); return; }
     var atts = state.attachments.slice();
@@ -1656,7 +1699,7 @@
       chip.appendChild(rm);
       el.attachStrip.appendChild(chip);
 
-      if (att && att.truncated && att.pagesRead && att.pages) {
+      if (att && att.truncated && att.pagesRead && att.pages && att.pagesRead < Math.min(att.pages,300) && att._file) {
         var more = document.createElement("button");
         more.type = "button";
         more.className = "file-chip__more";
@@ -1664,14 +1707,15 @@
         more.addEventListener("click", function () {
           more.disabled = true;
           more.textContent = "Reading…";
-          F.extract(att._file, { maxPages: att.pages }).then(function (full) {
+          var original=att._file; att.kindBeforeRead=att.kind; att.kind="pending"; updateSendState();
+          F.extract(original, { maxPages: att.pages }).then(function (full) {
             var i = state.attachments.indexOf(att);
-            if (i !== -1) state.attachments[i] = full;
+            if (i !== -1) { full._file=original; state.attachments[i] = full; if(full.text&&full.text.length>PERSIST_TEXT_CHARS&&F.saveFullText)F.saveFullText(full.id,full.text); }
             renderAttachStrip();
             updateSendState();
           }).catch(function () {
-            more.disabled = false;
-            more.textContent = "Could not read the rest of this file";
+            att.kind=att.kindBeforeRead||"text"; renderAttachStrip(); updateSendState();
+            toast("Could not read the rest of this file");
           });
         });
         el.attachStrip.appendChild(more);
@@ -1685,6 +1729,7 @@
   }
 
   function addFiles(fileList) {
+    if (!hasAnyKey()) { toast(state.ui.lang === "ar" ? "الملفات تحتاج مفتاحًا شخصيًا حاليًا." : "Files currently require a personal model key."); return; }
     Array.prototype.forEach.call(fileList || [], function (file) {
       if (state.attachments.length >= MAX_FILES) { toast(t("tooManyFiles")); return; }
       if (file.size > MAX_FILE_BYTES) { toast(t("fileBig")); return; }
@@ -1703,6 +1748,7 @@
         renderAttachStrip();
         updateSendState();
         if (att.note === "pdf-scan") toast(t("pdfScan"));
+        else if (att.truncated) toast("File text is limited; check the page coverage before studying.");
       }).catch(function (err) {
         state.attachments = state.attachments.filter(function (x) { return x !== placeholder; });
         renderAttachStrip();
@@ -1884,7 +1930,7 @@
   }
 
   function applyTelegramState() {
-    var on = !!(window.Server && Server.configured && Server.configured());
+    var on = !!(window.Server && Server.telegramLive && Server.telegramLive());
     if (el.tgQuiet) el.tgQuiet.hidden = on;
     if (el.tgCard) el.tgCard.hidden = !on;
     if (el.tgRow2) el.tgRow2.hidden = !on;
@@ -1924,6 +1970,7 @@
   }
 
   function closeSettings() {
+    var pass=document.getElementById("vaultPass"); if(pass)pass.value="";
     el.modal.hidden = true;
     state.draft = null;
     if (location.hash === "#settings") {
@@ -1934,7 +1981,82 @@
   /* ============================================================
      الأحداث
      ============================================================ */
+  function bindCloud(){
+    var panel=document.getElementById("cloudPanel"),login=document.getElementById("cloudLogin"),status=document.getElementById("cloudStatus");
+    if(!panel||!login||!status||!window.Server)return;
+    function say(s){status.textContent=s;}
+    function caps(){return Server.capabilities&&Server.capabilities();}
+    function paint(){
+      var c=caps();login.hidden=!(c&&c.google&&!c.authenticated);panel.hidden=!(c&&c.authenticated);
+      ["cloudSave","cloudLoad"].forEach(function(id){var b=document.getElementById(id);if(b)b.disabled=!(c&&c.sync);});
+      updateSendState();updateStatus(state.streaming?"thinking":hasAnyKey()?"ready":"empty");
+    }
+    function click(id,fn){var b=document.getElementById(id);if(!b)return;b.addEventListener("click",async function(){
+      if(state.streaming||hydrating){say("Finish the current operation first.");return;}
+      b.disabled=true;try{await fn();}catch(_){say("Could not finish the cloud operation. Local data was not intentionally changed.");}finally{b.disabled=false;}
+    });}
+    click("cloudSave",async function(){
+      if(!confirm("Save this browser's study chats and memory to the signed-in account? Include only your own non-sensitive material."))return;
+      var prior=await Server.cloud("/api/workspace","GET");if(!prior.ok)return say("Could not read cloud revision.");
+      if(prior.data.revision&&!confirm("Replace the existing cloud copy with this browser's current study data?"))return;
+      var result=await Server.cloud("/api/workspace","PUT",{revision:prior.data.revision,workspace:{chats:sanitizedChats(),memory:state.memory}});
+      say(result.ok?"Encrypted cloud copy saved. Original files and images are not included.":result.code==="revision_conflict"?"Cloud copy changed. Nothing overwritten; retry after reviewing.":"Cloud save failed: "+result.code);
+    });
+    click("cloudLoad",async function(){
+      var r=await Server.cloud("/api/workspace","GET");if(!r.ok||!r.data.workspace)return say("No readable cloud copy.");
+      var w=r.data.workspace;
+      if(!Array.isArray(w.chats)||!Array.isArray(w.memory)||!w.chats.every(function(c){return c&&typeof c.id==="string"&&/^[A-Za-z0-9_-]+$/.test(c.id)&&Array.isArray(c.messages)&&c.messages.every(function(m){return m&&typeof m.id==="string"&&/^[A-Za-z0-9_-]+$/.test(m.id)&&["user","assistant"].includes(m.role)&&typeof m.content==="string"&&Array.isArray(m.attachments||[]);});}))return say("Cloud copy has an unsupported format.");
+      if(!confirm("Replace this browser's chats and memory with the cloud copy? Original attachments cannot be restored from this copy."))return;
+      if(!writeJSON(LS_CHATS,w.chats))return say("Local storage is full. Nothing restored.");
+      state.chats=w.chats;state.memory=w.memory.filter(function(f){return f&&typeof f.text==="string";}).map(function(f){return {id:uid(),text:f.text.slice(0,400),ts:Number(f.ts)||Date.now()};});
+      saveMemory();state.activeId=state.chats[0]?state.chats[0].id:null;renderChatList();renderMessages();renderMemory();say("Cloud copy restored. Full attachments may need reuploading.");
+    });
+    click("cloudLogout",async function(){
+      if(!confirm("Sign out? Local chats will remain on this browser."))return;
+      var r=await Server.cloud("/api/logout","POST",{});if(r.ok)location.reload();else say("Sign out failed.");
+    });
+    click("cloudDelete",async function(){
+      if(!confirm("Permanently delete this cloud account, its workspace and sessions? Local data remains on this browser."))return;
+      var r=await Server.cloud("/api/account","DELETE");if(r.ok)location.reload();else say("Cloud deletion failed.");
+    });
+    if(Server.probe)Server.probe().then(paint);
+  }
+
+  function bindVault() {
+    var pass=document.getElementById("vaultPass"), status=document.getElementById("vaultStatus"), save=document.getElementById("vaultSave"), unlock=document.getElementById("vaultUnlock"), forget=document.getElementById("vaultForget");
+    if(!pass||!status||!save||!unlock||!forget)return;
+    function message(t){status.textContent=t;}
+    function busy(v){save.disabled=v;unlock.disabled=v;forget.disabled=v;}
+    async function action(fn){if(state.streaming)return message("Finish the current reply first.");busy(true);try{await fn();}catch(_){message("Vault operation failed. Check the passphrase and browser storage.");}finally{pass.value="";busy(false);}}
+    save.addEventListener("click",function(){action(async function(){
+      if(!state.draft||!window.VerityVault)throw Error("Not available");
+      if(pass.value.length<12)return message("Use a unique passphrase with at least 12 characters.");
+      var keys={};Object.keys(state.settings.keys).forEach(function(k){keys[k]=String(state.draft.keys[k]||"").trim();});
+      if(localStorage.getItem(LS_VAULT)&&!confirm("Replace the existing encrypted vault?"))return;
+      var encrypted=await VerityVault.encrypt(keys,pass.value);
+      localStorage.setItem(LS_VAULT,encrypted);
+      state.settings.keys=keys; saveSettings(); updateSendState();message("Encrypted vault saved. Keep the passphrase; it cannot be recovered.");
+    });});
+    unlock.addEventListener("click",function(){action(async function(){
+      var raw=localStorage.getItem(LS_VAULT);if(!raw)return message("No encrypted vault is saved.");
+      var keys=await VerityVault.decrypt(raw,pass.value);
+      if(!keys||typeof keys!=="object"||Array.isArray(keys))throw Error("Invalid vault");
+      Object.keys(state.settings.keys).forEach(function(k){state.settings.keys[k]=typeof keys[k]==="string"?keys[k].slice(0,8192):"";});
+      if(state.draft)state.draft.keys=Object.assign({},state.settings.keys);
+      if(el.searchKey)el.searchKey.value=state.settings.keys.search||"";
+      renderKeySlots();updateSendState();message("Vault unlocked for this session.");
+    });});
+    forget.addEventListener("click",function(){action(async function(){
+      if(!confirm("Forget saved and currently unlocked API keys?"))return;
+      localStorage.removeItem(LS_VAULT);Object.keys(state.settings.keys).forEach(function(k){state.settings.keys[k]="";});
+      if(state.draft)state.draft.keys=Object.assign({},state.settings.keys);
+      if(el.searchKey)el.searchKey.value="";renderKeySlots();saveSettings();updateSendState();message("Saved and unlocked keys removed.");
+    });});
+  }
+
   function bind() {
+    bindVault();
+    bindCloud();
     el.input.addEventListener("input", function () { autoGrow(); updateSendState(); });
     el.input.addEventListener("keydown", function (ev) {
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
@@ -1950,6 +2072,7 @@
     if (el.deepBtn) {
       el.deepBtn.addEventListener("click", function () {
         state.ui.deep = !state.ui.deep;
+        saveUI();
         renderDeepBtn();
       });
     }
@@ -2310,7 +2433,7 @@
       return;
     }
     if (el.welcome) el.welcome.hidden = true;
-    if (lsGet(LS_ONBOARD) !== "1") showOnboard();
+    if (lsGet(LS_ONBOARD) !== "1") { if(window.Server&&Server.telegramLive&&Server.telegramLive())showOnboard();else finishOnboard(); }
   }
 
   function showOnboard() {
@@ -2388,6 +2511,10 @@
   function init() {
     el.html.setAttribute("data-theme", state.ui.theme);
     bind();
+    Promise.all(hydrationJobs).finally(function(){hydrating=false;updateSendState();});
+    if("serviceWorker" in navigator && location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(function(){});
+    var practice=new URLSearchParams(location.search).get("practice");
+    if(practice){state.activeSkillId="exam";el.input.value="Create an interactive practice exam about "+practice.slice(0,120)+" focusing on difficult concepts.";try{history.replaceState(null,"",location.pathname+location.hash);}catch(_){}}
     window.addEventListener("pagehide", function () { if (saveTimer || state.streaming) flushChats(); });
     applyI18n();
     autoGrow();
@@ -2396,6 +2523,7 @@
     updateBudget();
     if (el.welcomeBtn) el.welcomeBtn.addEventListener("click", dismissWelcome);
     maybeWelcome();
+    if(migratedLegacyKeys){openSettings();var v=document.getElementById("vaultStatus");if(v)v.textContent="Old plaintext keys were removed from persistent settings. They are available for this session; encrypt them now to keep them after closing.";}
     if (location.hash === "#settings") openSettings();
     window.addEventListener("hashchange", function () {
       if (location.hash === "#settings") openSettings();

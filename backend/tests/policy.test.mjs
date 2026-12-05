@@ -1,0 +1,8 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { modelPayload, sameOrigin, seal, openWorkspace } from "../src/worker.mjs";
+test("valid payload",()=>assert.equal(modelPayload({messages:[{role:"user",content:"study question"}]},false).contents.length,1));
+test("invalid roles and size",()=>{assert.throws(()=>modelPayload({messages:[{role:"system",content:"x"}]},false),e=>e.status===400);assert.throws(()=>modelPayload({messages:[]},false),e=>e.status===400);assert.throws(()=>modelPayload({messages:Array(33).fill({role:"user",content:"x"})},false),e=>e.status===400);assert.throws(()=>modelPayload({messages:[{role:"user",content:"x".repeat(100001)}]},false),e=>e.status===400);});
+test("guest image rejected",()=>assert.throws(()=>modelPayload({messages:[{role:"user",content:"x",images:["data:image/png;base64,AAAA"]}]},true),e=>e.status===400));
+test("origin restriction",()=>{assert.throws(()=>sameOrigin({headers:{get:()=>"https://evil.example"}},{APP_ORIGIN:"https://verity.example"}),e=>e.status===403);sameOrigin({headers:{get:()=>"https://verity.example"}},{APP_ORIGIN:"https://verity.example"});});
+test("workspace encryption binds user and revision",async()=>{const env={DATA_KEY_VERSION:"1",DATA_KEY_V1:Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")};const data={chats:[{title:"synthetic"}],memory:[]};const s=await seal(env,"user-a",1,data);const row={revision:1,key_version:s.version,iv:s.iv,ciphertext:s.ciphertext};assert.deepEqual(await openWorkspace(env,"user-a",row),data);await assert.rejects(openWorkspace(env,"user-b",row));await assert.rejects(openWorkspace(env,"user-a",{...row,revision:2}));});

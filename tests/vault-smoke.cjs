@@ -1,0 +1,13 @@
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),path=require("node:path");
+new Function(fs.readFileSync(path.join(__dirname,"../assets/vault.js"),"utf8"))();
+(async()=>{const v=globalThis.VerityVault,p="a synthetic test passphrase",data={gemini:"not-a-real-secret",search:"test-key"};
+ const a=await v.encrypt(data,p),b=await v.encrypt(data,p);
+ assert.deepEqual(await v.decrypt(a,p),data);console.log("PASS roundtrip");
+ assert(!a.includes(data.gemini)&&!a.includes(p));console.log("PASS no plaintext");
+ assert.notEqual(JSON.parse(a).iv,JSON.parse(b).iv);assert.notEqual(JSON.parse(a).salt,JSON.parse(b).salt);console.log("PASS fresh salt and nonce");
+ await assert.rejects(v.decrypt(a,"incorrect passphrase"));console.log("PASS incorrect password");
+ const x=JSON.parse(a);x.data=(x.data[0]==="A"?"B":"A")+x.data.slice(1);await assert.rejects(v.decrypt(JSON.stringify(x),p));console.log("PASS modified ciphertext");
+ await assert.rejects(v.encrypt(data,"short"));console.log("PASS short passphrase");
+ const y=JSON.parse(a);y.iterations=1;await assert.rejects(v.decrypt(JSON.stringify(y),p));console.log("PASS altered parameters");
+})().catch(e=>{console.error(e);process.exitCode=1;});

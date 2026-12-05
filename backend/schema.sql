@@ -1,0 +1,30 @@
+-- Apply to a NEW staging D1 database, not the existing production database.
+CREATE TABLE IF NOT EXISTS oauth_flows (
+ state_hash TEXT PRIMARY KEY, nonce TEXT NOT NULL, verifier TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS oauth_expiry ON oauth_flows(expires);
+CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (
+ token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS session_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+CREATE TABLE IF NOT EXISTS user_workspace (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, revision INTEGER NOT NULL, key_version INTEGER NOT NULL, iv TEXT NOT NULL, ciphertext TEXT NOT NULL, updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quota (
+ bucket TEXT PRIMARY KEY, used INTEGER NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS quota_expiry ON quota(expires);
+CREATE TABLE IF NOT EXISTS feedback (
+ id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, category TEXT NOT NULL, created INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_usage (
+ user_id TEXT PRIMARY KEY, short_used INTEGER NOT NULL, short_reset INTEGER NOT NULL,
+ week_used INTEGER NOT NULL, week_reset INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_leases (
+ user_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lease_expiry ON model_leases(expires);

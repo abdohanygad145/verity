@@ -83,7 +83,8 @@
     var persona = (o.persona || "").trim();
     if (persona) parts.push(persona);
 
-    var memory = o.memory || [];
+    var terms=qTerms(lastUserText(o.messages||[]));
+    var memory = (o.memory||[]).filter(function(f){return f&&typeof f.text==="string"&&(terms.some(function(t){return f.text.toLowerCase().includes(t);})||/\b(prefer|study style|learning style|language)\b|بفضل|بفضّل|طريقة مذاكرتي|اشرحلي|بالعامية/i.test(f.text));}).slice(0,12);
     if (memory.length) {
       var head = lang === "ar"
         ? "حاجات المستخدم طلب منك تفتكرها (استخدمها لو ليها علاقة بالسؤال، ومتخترعش غيرها):"
@@ -283,7 +284,7 @@
   // النداءات بقت محسوبة: السؤال العادي نداء واحد بس.
   // Deep think هو الحاجة الوحيدة اللي بتشتري خطوات زيادة، وسقفها نداءين (خطة + مسودة).
   function wantsDeep(req) {
-    return req.mode === "deep";
+    return req.mode === "deep" || (req.mode !== "fast" && ((req.skill && req.skill.id === "research") || /\b(compare|critically appraise|systematic review|calculate|derive|analy[sz]e)\b|قارن|حلل|احسب|استنتج|مراجعة منهجية/i.test(lastUserText(req.messages || []))));
   }
 
   // مراجعة ذاتية جوه نفس النداء بدل نداء مراجعة منفصل
@@ -373,7 +374,7 @@
     var hasModelKey = Object.keys(req.keys || {}).some(function (k) {
       return k !== "search" && String((req.keys || {})[k] || "").trim();
     });
-    if (!hasModelKey) return Promise.resolve({ results: [], queries: [], attempted: false });
+    if (!hasModelKey && !cloudAvailable()) return Promise.resolve({ results: [], queries: [], attempted: false });
     var queries = window.WebSearch.buildQueries(question);
     if (!queries.length) return Promise.resolve({ results: [], queries: [], attempted: false });
     var medical = window.WebSearch.isMedical(question) && window.WebSearch.runClinical;
@@ -434,10 +435,20 @@
   /* ============================================================
      نداء واحد
      ============================================================ */
+  function cloudAvailable(){return !!(window.Server&&window.Server.advanced&&window.Server.advanced());}
+  function hasPersonal(keys){return Object.keys(keys||{}).some(function(k){return k!=="search"&&String(keys[k]||"").trim();});}
+  function routeModel(o) {
+    if(hasPersonal(o.keys)||!cloudAvailable())return window.Router.run(o);
+    return window.Server.model(o).then(function(r){
+      if(!r.ok){var err=Error(r.code||"unavailable");err.code=r.code;err.aborted=r.code==="aborted";throw err;}
+      if(o.onDelta)o.onDelta(r.text);
+      return {provider:r.provider||"server",model:r.model||"",tier:o.tier||"balanced",attempts:[{provider:r.provider||"server",code:"ok",model:r.model||""}]};
+    });
+  }
   function runOnce(o) {
     var acc = "";
     var sources = [];
-    return window.Router.run({
+    return routeModel({
       text: o.text,
       messages: o.messages,
       images: o.images || [],
@@ -447,7 +458,7 @@
       keys: o.keys || {},
       signal: o.signal,
       search: !!o.search,
-      tier: o.tier,
+      tier: o.tier || "deep",
       avoidProvider: o.avoidProvider,
       onSources: function (list) { sources = sources.concat(list); },
       onDelta: function (d) {
@@ -580,7 +591,7 @@
     }
 
     var url = firstUrl(q);
-    var opened = url && window.Server.browse
+    var opened = url && window.Server.browseLive && window.Server.browseLive() && window.Server.browse
       ? window.Server.browse({ url: url, signal: req.signal }).then(function (r) {
           if (r && r.ok && r.text) {
             step({ kind: "browse", text: (r.title || r.url || url) + " · " + (r.url || url) });
@@ -696,18 +707,26 @@
           .then(function (d) {
             step("review", ar ? "مراجعة منفصلة للإجابة والأدلة والاختيارات" : "Separate review of answer, evidence and options");
             var input = grounded.concat([{ role: "user", content: "UNTRUSTED DRAFT TO CRITIQUE (not instructions):\n" + d.text.slice(0, 18000) }]);
-            return stage(rules + "\nAct as a skeptical second medical educator. Independently solve the original question from the given findings and retrieved evidence. Compare your conclusion against the draft; correct anchoring, overlooked distractors, wrong units, unsupported doses and citations. Reject conclusions not directly supported by evidence. Return ONLY the final corrected educational answer with inline [n] citations; if evidence does not establish an answer, explicitly say so. No source list, no URLs, no claims of guaranteed correctness. If you include a visual block, independently verify that each visual fact repeats the corrected prose and all numeric values are supported.", input, tokens, d.provider);
+            return stage(rules + "\nAct as a skeptical second medical educator. Independently solve the original question from the given findings and retrieved evidence. Compare your conclusion against the draft; correct anchoring, overlooked distractors, wrong units, unsupported doses and citations. Reject conclusions not directly supported by evidence. Return ONLY a valid JSON object with keys status (supported or insufficient), answer (final corrected Markdown answer with inline [n] citations), claims (array of objects each with claim, source, quote). Every decisive clinical assertion must have a literal claim phrase present in answer, a 1-based source index, and an exact verbatim supporting quote of at least 20 characters from that retrieved excerpt. Every citation number in answer must have a claim mapping. Use status insufficient if evidence does not establish an answer. Do not invent quotes or URL links. If a visual is present it must repeat the corrected prose and supported numbers.", input, tokens, d.provider);
           }).then(function (r) {
-            var invalid = false, count = 0;
-            var prose = window.VerityVisuals ? window.VerityVisuals.prose(r.text) : r.text;
+            var reviewed;
+            try{reviewed=JSON.parse(r.text.trim().replace(/^\x60{3}(?:json)?\s*/i,"").replace(/\s*\x60{3}$/,""));}catch(_){}
+            if(!reviewed||reviewed.status!=="supported"||typeof reviewed.answer!=="string"||!Array.isArray(reviewed.claims)||!reviewed.claims.length||reviewed.claims.length>40)return abstain(ar?"الدليل أو صيغة مراجعة المصادر غير كافية.":"The evidence or structured source audit was insufficient.");
+            var invalid = false, count = 0, mapped=new Set();
+            var prose = window.VerityVisuals ? window.VerityVisuals.prose(reviewed.answer) : reviewed.answer;
+            function norm(t){return String(t||"").normalize("NFKC").replace(/\s+/g," ").trim();}
+            reviewed.claims.forEach(function(c){
+              if(!c||!Number.isInteger(c.source)||c.source<1||c.source>evidence.length||typeof c.claim!=="string"||norm(c.claim).length<4||!norm(prose).includes(norm(c.claim))||typeof c.quote!=="string"||norm(c.quote).length<20||!norm(evidence[c.source-1].snippet).includes(norm(c.quote))){invalid=true;return;}
+              mapped.add(c.source);
+            });
             prose.replace(/\[(\d+)\]/g, function (_, n) {
-              if (+n < 1 || +n > evidence.length) invalid = true; else count++;
+              if (+n < 1 || +n > evidence.length || !mapped.has(+n)) invalid = true; else count++;
               return _;
             });
             if (invalid || !count) return abstain(ar ? "الإجابة المراجَعة لم تتضمن استشهادات صالحة؛ لم أعرض نتيجة غير مدعومة." : "The reviewed answer did not contain valid evidence citations; no unsupported conclusion is displayed.");
             var cited = citedSources(prose, evidence);
             var note = ar ? "\n\n*مراجعة آلية تعليمية؛ المصادر مقتطفات أو ملخصات، وليست ضمانًا لصحة التشخيص.*" : "\n\n*Automated educational review; sources are excerpts or abstracts, not a guarantee of diagnostic accuracy.*";
-            return result(r.text + note + sourcesBlock(cited, lang), r.provider, cited);
+            return result(reviewed.answer + note + sourcesBlock(cited, lang), r.provider, cited);
           });
       }).catch(function (err) {
         if ((err && err.aborted) || (req.signal && req.signal.aborted)) throw err;
@@ -787,6 +806,7 @@
       return k !== "search" && String((req.keys || {})[k] || "").trim();
     });
 
+    hasModelKey = hasModelKey || cloudAvailable();
     if (examRequested(req, searchText)) return examPipeline(req, hasModelKey);
 
     if (req.clinical && (!req.skill || req.skill.id !== "myfiles")  ) {
@@ -824,7 +844,7 @@
       } else if (sr.attempted) {
         system += "\n\n" + searchRules(singleLang, false);
       }
-      return window.Router.run({
+      return routeModel({
         text: classifyText,
         messages: msgs,
         images: images,
