@@ -19,7 +19,7 @@
    return fetch(base+path,opts).then(function(res){
      return res.json().catch(function(){return null;}).then(function(data){
        if(res.ok&&data&&typeof data==="object"&&!Array.isArray(data))return {ok:true,data:data};
-       var code=res.status===429&&data&&typeof data.error==="string"?data.error:res.status===429?"daily_limit":res.status===401?"sign_in_required":res.status===403?"forbidden":res.status===413?"too_big":res.status===409?"revision_conflict":res.status>=500?"unavailable":"http";
+       var code=res.status===429&&data&&typeof data.error==="string"?data.error:res.status===429?"daily_limit":res.status===401?"sign_in_required":res.status===403?"forbidden":res.status===413?"too_big":res.status===409&&data&&data.error==="account_changed"?"account_changed":res.status===409?"revision_conflict":res.status>=500?"unavailable":"http";
        return {ok:false,code:code,status:res.status,message:(data&&data.error)||"",usage:data&&data.usage,retryAt:data&&data.retryAt,category:data&&data.category};
      });
    }).catch(function(e){return {ok:false,code:signal&&signal.aborted?"aborted":e&&e.name==="AbortError"?"timeout":"network"};}).finally(function(){clearTimeout(timer);if(signal)signal.removeEventListener("abort",cancel);});
@@ -50,13 +50,13 @@
  function endStudy(){var token=activeOperation;activeOperation=null;return token?request("","/api/study/finish","POST",{token:token},null,10000):Promise.resolve({ok:true});}
  function model(o){
    if(!advanced())return Promise.resolve({ok:false,code:"sign_in_required"});
-   return request("","/api/model","POST",{messages:(o.messages||[]).map(function(m,i){return {role:m.role,content:String(m.content||""),images:i===(o.messages||[]).length-1?(o.images||m.images||[]):[]};}),system:o.system,tier:o.tier,avoidProvider:o.avoidProvider,temperature:o.temperature,maxTokens:o.maxTokens},o.signal).then(function(r){
-     if(!r.ok){notify(r.usage,r.retryAt);return r;}notify(r.data.usage,null);if(typeof r.data.text!=="string"||!r.data.text.trim())return {ok:false,code:"empty"};
+   return request("","/api/model","POST",{messages:(o.messages||[]).map(function(m,i){return {role:m.role,content:String(m.content||""),images:i===(o.messages||[]).length-1?(o.images||m.images||[]):[]};}),system:o.system,tier:o.tier,avoidProvider:o.avoidProvider,temperature:o.temperature,maxTokens:o.maxTokens},o.signal,125000).then(function(r){
+     if(!r.ok){if(r.code==="account_changed"||r.code==="sign_in_required")global.location.replace("/login.html");notify(r.usage,r.retryAt);return r;}notify(r.data.usage,null);if(typeof r.data.text!=="string"||!r.data.text.trim())return {ok:false,code:"empty"};
      return {ok:true,text:r.data.text,provider:r.data.provider,model:r.data.model};
    });
  }
  function search(q,medical){return canSearch()?request("","/api/search","POST",{q:q,medical:!!medical,operation:activeOperation},null,18000):Promise.resolve({ok:false,code:"search_unavailable"});}
- function cloud(path,method,value){return caps&&caps.authenticated?request("",path,method,value):Promise.resolve({ok:false,code:"sign_in_required"});}
+ function cloud(path,method,value){return caps&&caps.authenticated?request("",path,method,value).then(function(r){if(r.code==="account_changed"||r.code==="sign_in_required")global.location.replace("/login.html");return r;}):Promise.resolve({ok:false,code:"sign_in_required"});}
  // These integrations stay unavailable until separately authenticated and audited.
  function unavailable(){return Promise.resolve({ok:false,code:"unavailable",reason:"no-server"});}
  global.Server={beginStudy:beginStudy,endStudy:endStudy,lastLimit:function(){return lastLimit;},getUsage:getUsage,usage:function(){return latestUsage;},serviceRetryAt:function(){return serviceRetryAt;},probe:probe,capabilities:function(){return caps;},advanced:advanced,canSearch:canSearch,configured:configured,chat:chat,model:model,search:search,cloud:cloud,telegramLive:function(){return false;},browseLive:function(){return false;},browse:unavailable,linkTelegram:unavailable,base:function(){return caps?"":legacy;}};
