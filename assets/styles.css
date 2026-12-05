@@ -1319,3 +1319,40 @@ svg { display: block; }
 .msg__error { margin: 6px 0 2px; font-size: 13.5px; color: var(--ink-2); border-inline-start: 2px solid var(--line-strong); padding-inline-start: 10px; }
 .deep-btn.is-off, .skill-btn.is-off { opacity: .45; }
 .icon-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+/* Verity: study-first polish. Keep the existing theme and all controls. */
+:root { --raised: var(--hover-strong); }
+html[data-theme="light"] { --ink-3: #68665f; }
+.chat__inner { width: 100%; max-width: 850px; margin-inline: auto; }
+.msg__avatar { color: var(--on-accent); }
+.msg__body { line-height: 1.8; }
+.md a { text-underline-offset: .2em; overflow-wrap: anywhere; }
+.md pre { max-width: 100%; overflow: auto; tab-size: 4; }
+.md table { display: block; max-width: 100%; overflow-x: auto; }
+.md th { text-align: start; }
+.msg__actions { opacity: .82; }
+.msg__actions:focus-within, .msg:hover .msg__actions { opacity: 1; }
+.empty__starters { width: 100%; max-width: 600px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.empty__starters .starter { border-radius: 14px; text-align: start; padding: 13px 16px; min-height: 54px; white-space: normal; line-height: 1.5; background: var(--panel); }
+.empty__starters .starter:hover { border-color: var(--accent); background: var(--hover); }
+.composer { box-shadow: 0 5px 24px rgba(0,0,0,.10); }
+.composer:focus-within { border-color: var(--accent); }
+.msg__error { color: var(--danger); background: var(--panel); border-color: var(--danger); border-radius: 10px; padding: 10px 12px; }
+.msg__error button { min-height: 34px; }
+.reason summary { min-height: 34px; }
+@media (max-width: 720px) {
+  .composer__input { font-size: 16px; }
+  .composer__left { min-width: 0; gap: 3px; }
+  .composer__bar .icon-btn, .composer__bar .send-btn { min-width: 40px; min-height: 40px; }
+  .composer__bar .skill-btn { min-height: 40px; }
+  .msg--assistant { gap: 9px; }
+  .chat__inner { padding-inline: 14px; }
+  .empty__starters { gap: 8px; }
+  .empty__starters .starter { padding: 11px; min-height: 58px; font-size: 13px; }
+  .modal__panel { overscroll-behavior: contain; }
+  .topbar { padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); }
+}
+@media (max-width: 360px) {
+  .empty__starters { grid-template-columns: 1fr; }
+  .composer__bar { column-gap: 2px; }
+}
