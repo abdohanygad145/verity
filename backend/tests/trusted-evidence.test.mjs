@@ -1,0 +1,13 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+function load(){
+ const sources=["quality.js","trusted-sources.js","evidence-memory.js"].map(p=>readFileSync(new URL("../../assets/"+p,import.meta.url),"utf8")).join("\n");
+ return new Function("const window={};"+sources+"\nreturn window;")();
+}
+const fixture={url:"https://docs.python.org/3/tutorial/",title:"Python tutorial",snippet:"Python is a programming language with clear syntax and a rich standard library."};
+test("topic routing selects the appropriate source family",()=>{const T=load().VerityTrustedSources;assert.equal(T.topic("اشرح glycolysis",false),"medical");assert.equal(T.topic("Python lists",false),"code");assert.equal(T.topic("Earth orbit",false),"general");});
+test("strict HTTPS domain validation",()=>{const T=load().VerityTrustedSources;assert(T.allowed(fixture.url,"code"));assert(!T.allowed("https://docs.python.org.evil.test/","code"));assert(!T.allowed("https://docs.python.org@evil.test/","code"));assert(!T.allowed("http://docs.python.org/","code"));assert(!T.allowed(fixture.url,"medical"));});
+test("source selection rejects unrelated and unknown hosts",()=>{const {VerityTrustedSources:T,VerityQuality:Q}=load();assert.equal(T.select("Python",[fixture,{...fixture,url:"https://evil.test/"},{...fixture,url:"https://nodejs.org/docs/",title:"Weather",snippet:"Forecast for tomorrow in the local area. This is unrelated to programming."}],"code",Q).length,1);});
+test("only verbatim source excerpts may be output",()=>{const T=load().VerityTrustedSources,refs=[{...fixture,id:1}];assert.deepEqual(T.extract(JSON.stringify({quotes:[{source:1,quote:fixture.snippet}],invented:"Not output"}),refs),[{source:1,quote:fixture.snippet}]);assert.equal(T.extract(JSON.stringify({quotes:[{source:2,quote:fixture.snippet}]}),refs),null);assert.equal(T.extract(JSON.stringify({quotes:[{source:1,quote:"Python guarantees that every program is correct."}]}),refs),null);});
+test("memory cannot introduce a source missing from the fresh results",()=>{const {VerityEvidenceMemory:M}=load(),t=1000000;M.remember([fixture],"code",t);assert.equal(M.load(t).length,1);assert.deepEqual(M.refreshOrder([],"code",t),[]);const other={...fixture,url:"https://nodejs.org/docs/"};assert.equal(M.refreshOrder([other,fixture],"code",t)[0].url,fixture.url);const changed={...fixture,snippet:"An updated source with different text and no previous exact excerpt."};assert.equal(M.refreshOrder([other,changed],"code",t)[0].url,other.url);assert.equal(M.load(t+8*86400000).length,0);M.clear();assert.equal(M.load(t).length,0);});
