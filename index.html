@@ -257,7 +257,7 @@
 <div class="vault-actions"><button type="button" class="btn btn--ghost" id="vaultSave">Encrypt &amp; save keys</button><button type="button" class="btn btn--ghost" id="vaultUnlock">Unlock saved keys</button><button type="button" class="btn btn--ghost" id="vaultForget">Forget saved keys</button></div><p id="vaultStatus" role="status"></p></section>
 <div class="privacy-note">
         <strong data-i18n="privacyTitle">Data and privacy</strong>
-        <p data-i18n="privacyBody">Chats and memory are stored locally without application-level encryption. Requests and selected file content may go to model providers or the guest Worker; queries may go to search services. Never upload identifiable patient information.</p>
+        <p data-i18n="privacyBody">On the authenticated host, chats and memory are session-only or stored in an optional encrypted local workspace. The legacy GitHub Pages version uses local storage. Requests and selected file content may go to model providers or the guest Worker; queries may go to search services. Never upload identifiable patient information.</p>
       </div>
 
       <p class="modal__status" id="settingsStatus" role="status"></p>
@@ -358,6 +358,7 @@
 </noscript>
 
 <script src="assets/vendor/pdf.min.js"></script>
+<script src="assets/secure-storage.js"></script>
 <script src="assets/files.js"></script>
 <script src="assets/skills.js"></script>
 <script src="assets/providers.js"></script>
@@ -368,6 +369,6 @@
 <script src="assets/exam.js"></script>
 <script src="assets/visuals.js"></script>
 <script src="assets/vault.js"></script>
-<script src="assets/app.js"></script>
+<script src="assets/boot.js"></script>
 </body>
 </html>
