@@ -392,9 +392,19 @@
     return qs + (lang === "en" ? " — no usable results" : " — مفيش نتايج مفيدة");
   }
 
+  function evidenceNotice(text, sources, attempted, lang) {
+    if (!attempted) return "";
+    var prose = window.VerityVisuals ? window.VerityVisuals.prose(text) : text;
+    var refs = (String(prose || "").match(/\[(\d{1,2})\]/g) || []).map(function (x) { return Number(x.slice(1,-1)); });
+    if (!sources.length || !refs.length || refs.some(function (n) { return n < 1 || n > sources.length; })) {
+      return lang === "ar" ? "\n\n**تنبيه:** البحث لم يدعم هذه الإجابة باستشهادات صالحة كافية. لا تعتبرها إجابة متحقَّقًا منها." : "\n\n**Evidence warning:** The search did not supply sufficient valid citations for this answer. Do not treat it as verified.";
+    }
+    return "";
+  }
+
   function citedSources(text, sources) {
     var cited = {}, m, re = /\[(\d{1,2})\]/g;
-    var t = String(text || "");
+    var t = String(window.VerityVisuals ? window.VerityVisuals.prose(text) : (text || ""));
     while ((m = re.exec(t))) cited[parseInt(m[1], 10)] = 1;
     var out = [];
     (sources || []).forEach(function (s, i) {
@@ -473,7 +483,7 @@
     var startedAt = Date.now();
     var lang = req.lang === "en" ? "en" : "ar";
     var clinical = req.clinical === true;
-    var q = lastUserText(messages);
+    var q = lastUserText(req.messages || messages);
     var draftSystem = buildSystem(req);
     if (clinical) draftSystem += "\n\n" + clinicalRules(lang);
     var draftText = "";
@@ -485,6 +495,7 @@
     var wantsWeb = wantsSearch(req, q);
     // Keep one numbered evidence list; do not mix unrelated native grounding IDs.
     var useSearch = false;
+    var searchAttempted = false;
 
     return runOnce({
       text: q, messages: messages, images: images,
@@ -499,6 +510,7 @@
           : Promise.resolve({ attempted: false, results: [], queries: [] });
         return searchPromise.then(function (sr) {
           var msgs = messages;
+          searchAttempted = !!sr.attempted;
           if (sr.attempted) step({ kind: "search", text: searchStepText(sr, lang) });
           if (sr.results && sr.results.length) {
             sources = webSources(sr.results);
@@ -527,7 +539,7 @@
         if (!draftText) throw new Error("empty");
         var cited = citedSources(draftText, sources);
         return {
-          text: draftText + (req.showSources === false ? "" : sourcesBlock(cited, lang)),
+          text: draftText + evidenceNotice(draftText, sources, searchAttempted, lang) + (req.showSources === false ? "" : sourcesBlock(cited, lang)),
           sources: cited,
           deep: true,
           calls: 2,
@@ -716,6 +728,7 @@
     if (!images.length && lastUser) images = lastUser.images || [];
 
     var classifyText = (lastUser ? (lastUser.content || "") : "").slice(0, 4000);
+    var searchText = lastUserText(req.messages || []).slice(0, 4000);
 
     req.clinical = isClinical(classifyText) || (req.skill && req.skill.id === "clinical");
     req.hasImages = images.length > 0;
@@ -745,7 +758,7 @@
     var singleLang = req.lang === "en" ? "en" : "ar";
     var wantsWeb = wantsSearch(req, classifyText);
     var searchPromise = wantsWeb
-      ? gatherSearch(req, classifyText, singleLang)
+      ? gatherSearch(req, searchText, singleLang)
       : Promise.resolve({ attempted: false, results: [], queries: [] });
 
     return searchPromise.then(function (sr) {
@@ -785,7 +798,7 @@
         A.countCall();
         var cited = citedSources(acc, src);
         return {
-          text: acc + (req.showSources === false ? "" : sourcesBlock(cited, singleLang)),
+          text: acc + evidenceNotice(acc, src, !!sr.attempted, singleLang) + (req.showSources === false ? "" : sourcesBlock(cited, singleLang)),
           sources: cited,
           tier: (r && r.tier) || null,
           attempts: (r && r.attempts) || [],
