@@ -369,23 +369,6 @@
       "إيه اللي محتاج بحث (لو فيه)، وترتيب خطوات الإجابة. ٨ سطور قصيرة بالكتير.";
   }
 
-  function verifySystem(lang) {
-    if (lang === "en") {
-      return "You are the review step. You get a question and a draft answer. Attack the draft.\n" +
-        "1) Check every factual claim; flag anything unsupported or invented.\n" +
-        "2) Recompute every number from scratch, without reusing the draft's steps; if it differs, use your own result.\n" +
-        "3) Fix errors, remove anything you cannot support, and mark what stays uncertain.\n" +
-        "Output ONLY the corrected final answer, in the same Markdown shape, ready for the user. " +
-        "Never mention the review, the draft, or that anything was corrected.";
-    }
-    return "انت مرحلة المراجعة. هيوصلك سؤال ومسودة إجابة. اهجم على المسودة.\n" +
-      "١) راجع كل معلومة: أي حاجة مش مسنودة أو مخترعة، شيلها أو صححها.\n" +
-      "٢) أعد حساب أي رقم من الأول بنفسك من غير ما تمشي على نفس خطوات المسودة، ولو النتيجة مختلفة استخدم نتيجتك.\n" +
-      "٣) صلّح الأخطاء، وامسح أي حاجة مش قادر تسندها، وحدد بوضوح اللي لسه مش متأكد منه.\n" +
-      "اطلع بس الإجابة النهائية المصححة، بنفس شكل Markdown، جاهزة للمستخدم. " +
-      "متذكرش أبدًا إن فيه مراجعة أو مسودة أو إن حاجة اتصححت.";
-  }
-
   function pipeline(req, messages, images) {
     var startedAt = Date.now();
     var lang = req.lang === "en" ? "en" : "ar";
