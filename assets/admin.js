@@ -1,6 +1,6 @@
 (async function(){
  "use strict";const $=id=>document.getElementById(id),status=$("adminStatus");
- const keys=["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_CEREBRAS","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE","GLOBAL_DAILY_CALLS","GLOBAL_CONCURRENT_MODELS",...["CHAT","DEEP","CLINICAL","EXAM","FILES","IMAGES"].flatMap(c=>["LAUNCH_"+c+"_5H","LAUNCH_"+c+"_WEEK"])];
+ const keys=["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_CEREBRAS","DISABLE_NVIDIA","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE","GLOBAL_DAILY_CALLS","GLOBAL_CONCURRENT_MODELS",...["CHAT","DEEP","CLINICAL","EXAM","FILES","IMAGES"].flatMap(c=>["LAUNCH_"+c+"_5H","LAUNCH_"+c+"_WEEK"])];
  keys.forEach(k=>{const n=document.createElement("option");n.value=k;n.textContent=k;$("settingKey").append(n);});
  function add(root,title,value){const card=document.createElement("div");card.className="dash-card";const l=document.createElement("span");l.textContent=title;const v=document.createElement("strong");v.className="dash-value";v.textContent=String(value);card.append(l,v);root.append(card);}
  let snapshot=null;
@@ -8,7 +8,7 @@
  async function load(){
   status.textContent="Loading…";const r=await Server.cloud("/api/admin/overview","GET");if(!r.ok){status.textContent="Access denied or service unavailable.";return;}
   snapshot=r.data;const root=$("adminMetrics");root.replaceChildren();[["Registered accounts",snapshot.accounts],["Accounts with live sessions",snapshot.activeSessions],["Model attempts today",snapshot.modelAttemptsToday],["In-flight model calls",snapshot.inFlight],["Blocked accounts",snapshot.blocked],["Service paused",snapshot.paused?"Yes":"No"]].forEach(x=>add(root,...x));
-  const p=$("providerMetrics");p.replaceChildren();(snapshot.configuredProviders||[]).forEach(x=>add(p,(x.provider||x.id)+" · "+x.model,(snapshot.providers||[]).find(y=>y.provider===(x.provider||x.id))?.attempts||0));
+  const p=$("providerMetrics");p.replaceChildren();(snapshot.configuredProviders||[]).forEach(x=>add(p,(x.provider||x.id)+" · "+x.model,(snapshot.providers||[]).filter(y=>y.scope===((x.provider||x.id)+"/"+x.model)||y.scope===(x.provider||x.id)).reduce((n,y)=>n+Number(y.attempts||0),0)));
   const f=$("feedbackMetrics");f.replaceChildren();(snapshot.feedback||[]).forEach(x=>add(f,x.category,x.n));if(!f.children.length)f.textContent="No feedback in this period.";
   status.textContent="Updated "+new Date(snapshot.asOf*1000).toLocaleString();showValue();
  }
