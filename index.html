@@ -176,6 +176,29 @@
       </section>
 
       <section class="field">
+        <div class="field__label">Search</div>
+        <p class="field__help">Web search runs with no key at all: Wikipedia and DuckDuckGo. A key is optional and only adds a stronger engine.</p>
+        <div class="key-slot">
+          <span class="key-slot__label">Search key &mdash; optional</span>
+          <div class="key-slot__field">
+            <input id="searchKey" class="input key-slot__input" type="password" dir="ltr" autocomplete="off" spellcheck="false" aria-label="Optional search key" />
+            <button class="icon-btn key-slot__eye" id="searchEye" type="button" aria-label="Show">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
+            </button>
+            <span class="key-slot__state" id="searchKeyState">empty</span>
+          </div>
+          <p class="key-slot__hint">From serper.dev, free tier. Optional: it adds Google results on top of the keyless search.</p>
+        </div>
+        <div class="switch-row">
+          <div>
+            <div class="switch-row__label">Sources</div>
+            <p class="switch-row__help">End every answer that used the web with a numbered list of links.</p>
+          </div>
+          <button class="switch" id="sourcesToggle" type="button" role="switch" aria-checked="true" aria-label="Show sources"><span class="switch__dot"></span></button>
+        </div>
+      </section>
+
+      <section class="field">
         <div class="field__label" data-i18n="keysTitle">Keys</div>
         <p class="field__help" data-i18n="keysHelp">Paste any key into any slot; the app files it in the right place. The first key is the primary one and the rest are optional — it uses whatever is available.</p>
         <div class="key-list" id="keyList"></div>
@@ -308,6 +331,7 @@
 <script src="assets/skills.js"></script>
 <script src="assets/providers.js"></script>
 <script src="assets/router.js"></script>
+<script src="assets/search.js"></script>
 <script src="assets/server.js"></script>
 <script src="assets/agent.js"></script>
 <script src="assets/app.js"></script>
