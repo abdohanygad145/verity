@@ -1,6 +1,6 @@
 import {CreateWebWorkerMLCEngine,prebuiltAppConfig} from "@mlc-ai/web-llm";
 let engine=null,worker=null,loading=false,running=false,epoch=0,scope=null,modelId="";
-const ids=["Qwen3-1.7B-q4f16_1-MLC","Qwen3-4B-q4f16_1-MLC","Qwen3-8B-q4f16_1-MLC"];
+const ids=["Qwen3-0.6B-q4f16_1-MLC","Qwen3-1.7B-q4f16_1-MLC","Qwen3-4B-q4f16_1-MLC","Qwen3-8B-q4f16_1-MLC"];
 function account(){return document.documentElement.getAttribute("data-account-scope");}
 function enabled(){const c=window.Server?.capabilities?.();return !!(c?.authenticated&&c.localAI&&c.accountScope===account());}
 function err(code){const e=Error(code);e.code=code;e.aborted=code==="aborted";return e;}
@@ -16,7 +16,7 @@ async function prepare(id,progress){
  if(!candidate||!adapter||candidate.required_features?.some(f=>!adapter.features.has(f)))throw err("local_unavailable");
  abortCheck(null,current);
  worker=new Worker(new URL("./worker.js",import.meta.url),{type:"module"});
- const e=await CreateWebWorkerMLCEngine(worker,id,{appConfig:{...prebuiltAppConfig,model_list:[candidate]},initProgressCallback:r=>{if(current===epoch)progress?.(r);}},{context_window_size:2048});
+ const e=await CreateWebWorkerMLCEngine(worker,id,{appConfig:{...prebuiltAppConfig,model_list:[candidate]},initProgressCallback:r=>{if(current===epoch)progress?.(r);}},{context_window_size:2048,prefill_chunk_size:128});
  abortCheck(null,current);engine=e;modelId=id;
  }catch(e){if(current===epoch)release();throw e;}finally{if(current===epoch){loading=false;window.dispatchEvent(new Event("verity-local-state"));}}
 }
@@ -58,7 +58,7 @@ async function answer(req){
  const raw=await complete([system,{role:"user",content:JSON.stringify(payload)}],480,signal,current),claims=E.validate(raw,refs);
  if(!claims)throw err("local_evidence_invalid");
  const used=[...new Set(claims.map(c=>c.source))],src=used.map(id=>refs.find(x=>x.id===id));
- const text=claims.map(c=>plain(c.text)+" ["+c.source+"]").join("\n\n")+"\n\n**"+(ar?"المصادر (مقتطفات مطابقة)":"Sources (matched excerpts)")+"**\n"+src.map(x=>x.id+". ["+plain(x.title)+"]("+x.url.replace(/\)/g,"%29")+")\n> "+plain(claims.find(c=>c.source===x.id).quote)).join("\n\n")+"\n\n"+(ar?"*إجابة محلية مبنية على مقتطفات؛ مطابقة الاقتباس لا تضمن صحة تفسيره.*":"*Local answer based on excerpts; quote matching does not establish semantic accuracy.*");
+ const text=claims.map(c=>plain(c.text)+" ["+c.source+"]").join("\n\n")+"\n\n**"+(ar?"المصادر (مقتطفات مطابقة)":"Sources (matched excerpts)")+"**\n"+src.map(x=>x.id+". ["+plain(x.title)+"]("+x.url.replace(/\)/g,"%29")+")\n> "+plain(claims.find(c=>c.source===x.id).quote)).join("\n\n")+"\n\n"+(ar?"*الإجابة مبنية على مقتطفات؛ مطابقة الاقتباس لا تضمن صحة تفسيره.*":"*Answer based on excerpts; quote matching does not establish semantic accuracy.*");
  return {text,calls:0,deep:false,provider:"local",model:modelId,sources:src.map(x=>({n:x.id,title:x.title,url:x.url,evidenceType:x.type}))};
  }finally{signal?.removeEventListener("abort",cancel);if(current===epoch)running=false;}
 }
