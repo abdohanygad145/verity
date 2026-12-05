@@ -24,12 +24,12 @@ async function hash(s){return b64url(new Uint8Array(await crypto.subtle.digest("
 function bounded(raw,fallback,min,max){const n=Number(raw);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;}
 function cookie(req,name){return (req.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1)||"";}
 function cookieValue(name,value,maxAge){return name+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+maxAge;}
-function protect(response,api=true){
+function protect(response,api=true,ocr=false){
  const h=new Headers(response.headers);
  h.set("X-Content-Type-Options","nosniff");h.set("X-Frame-Options","DENY");
  h.set("Referrer-Policy","no-referrer");h.set("Cross-Origin-Opener-Policy","same-origin");
  h.set("Permissions-Policy","camera=(), microphone=(), geolocation=(), payment=()");
- h.set("Strict-Transport-Security","max-age=31536000");h.set("Content-Security-Policy",CSP);
+ h.set("Strict-Transport-Security","max-age=31536000");h.set("Content-Security-Policy",ocr?CSP.replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"):CSP);
  if(api)h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
 }
 function json(data,status=200,extra={}){return protect(new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8",...extra}}));}
@@ -307,6 +307,7 @@ async function telegramWebhook(req,env){
  const b=await body(req,32768),m=b.message;
  if(!m||m.chat?.type!=="private"||!Number.isSafeInteger(m.chat.id)||typeof m.text!=="string")return json({ok:true});
  const chatId=String(m.chat.id),chatHash=await hash("telegram:"+env.QUOTA_SECRET+":"+chatId);
+ try{await reserve(env,"telegram-chat",chatHash,6,60);await reserve(env,"telegram-global","all",120);}catch(e){if(e.status===429)return json({ok:true});throw e;}
  const command=/^\/start ([A-Za-z0-9_-]{43})$/.exec(m.text.trim());
  if(command){
   const code=await env.DB.prepare("DELETE FROM telegram_codes WHERE token_hash=? AND expires>? RETURNING user_id").bind(await hash(command[1]),now()).first();
@@ -395,12 +396,13 @@ async function route(req,env){
      return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(new Response(adminPage,{headers:{"Content-Type":"text/html; charset=utf-8"}})),true);
    }
    if(!publicPage&&!identity)return redirect(env.APP_ORIGIN+"/login.html");
+   const ocr=p==="/ocr"||p==="/ocr/"||p==="/ocr.html"||p.startsWith("/assets/ocr/vendor/");
    const asset=await env.ASSETS.fetch(req);
    if(identity&&/text\/html/i.test(asset.headers.get("Content-Type")||"")){
      const scope=await hash("verity-local:"+identity.id);
-     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true);
+     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true,ocr);
    }
-   return protect(asset,false);
+   return protect(asset,false,ocr);
  }
  if(p==="/api/auth/config"&&m==="GET")return json({email:firebaseReady(env),apiKey:firebaseReady(env)?env.FIREBASE_WEB_API_KEY:null,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)});
  if(p==="/api/auth/exchange"&&m==="POST")return emailSession(req,env);
