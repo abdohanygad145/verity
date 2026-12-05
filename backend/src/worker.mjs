@@ -119,6 +119,7 @@ async function firebaseIdentity(env,token){
 async function emailSession(req,env){
  sameOrigin(req,env);await reserve(env,"email-exchange",await ipId(req,env),12,600);
  const b=await body(req,24000),id=await firebaseIdentity(env,b.idToken);
+ if(await env.DB.prepare("SELECT 1 AS ok FROM blocked_users WHERE user_id=?").bind(id).first())fail(403,"account_blocked");
  // Session cookie is returned as JSON for fetch, not an auto-followed redirect.
  const raw=random(),old=await session(req,env);
  if(old)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(old.token_hash).run();
@@ -192,7 +193,12 @@ async function callProvider(p,payload){
   if(p.id==="openrouter"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;body.provider={allow_fallbacks:false,max_price:{prompt:0,completion:0,request:0,image:0}};}
  }
  const res=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify(body),signal:AbortSignal.timeout(35000),redirect:"error"});
- if(!res.ok)return {ok:false,status:res.status};
+ if(!res.ok){
+  const ra=res.headers.get("Retry-After");
+  let retryAfterSec=null;
+  if(ra){const s=Number(ra);if(Number.isFinite(s)&&s>0)retryAfterSec=Math.min(300,Math.max(1,Math.ceil(s)));else{const d=Date.parse(ra);if(Number.isFinite(d))retryAfterSec=Math.min(300,Math.max(1,Math.ceil((d-Date.now())/1000)));}}
+  return {ok:false,status:res.status,retryAfterSec};
+ }
  const j=await res.json();let text="",complete=false;
  if(p.id==="gemini"){const c=j.candidates?.[0];complete=c?.finishReason==="STOP";text=(c?.content?.parts||[]).filter(x=>!x.thought&&typeof x.text==="string").map(x=>x.text).join("");}
  else{const c=j.choices?.[0];complete=c?.finish_reason==="stop";text=typeof c?.message?.content==="string"?c.message.content:"";}
@@ -247,7 +253,7 @@ async function model(req,env,u){
    if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[]});
    // Do not bypass a refusal or content policy by switching providers.
    if(![429,500,502,503,504,401,403,404].includes(result.status))fail(422,"incomplete_answer");
-   retryAt=Math.min(retryAt,t+60);
+   retryAt=Math.min(retryAt,t+(result.retryAfterSec||60));
   }
   fail(429,globalFull?"service_daily_limit":attempted?"providers_busy":"service_busy",{retryAt:Number.isFinite(retryAt)?Math.max(now()+1,retryAt):now()+60});
  }finally{if(slot)await release(env.DB,slot,token).catch(()=>{});await release(env.DB,u.id,token).catch(()=>{});}
@@ -453,7 +459,7 @@ async function route(req,env){
  if(p==="/api/auth/exchange"&&m==="POST")return emailSession(req,env);
  const u=await session(req,env);
  const accountScope=u?await hash("verity-local:"+u.id):null;
- if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
+ if(u&&p!=="/api/capabilities"&&p!=="/api/logout"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
  if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:!!(u&&telegramReady(env)),browse:!!(u&&browserReady(env)),guest:false,localAI:!!(u&&env.LOCAL_AI_ENABLED==="true"),images:!!(u&&imageModels(env).length),support:!!(u&&env.DATA_KEY_V1)});
  if(p.startsWith("/api/admin/"))return adminRoute(req,env,u,p);
  if(p==="/api/memory")return memoryRoute(req,env,u);
