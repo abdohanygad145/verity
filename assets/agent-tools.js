@@ -19,6 +19,15 @@ A.mount=function(doc){
   function button(text,fn){const b=node("button",text,"btn btn--ghost");b.type="button";b.onclick=fn;return b;}
   function readTasks(){try{const x=JSON.parse(store().getItem(key())||"[]");return Array.isArray(x)?x.slice(0,100):[];}catch(_){return [];}}
   function writeTasks(v){store().setItem(key(),JSON.stringify(v));if(w.VerityStorage&&w.VerityStorage.hosted)w.VerityStorage.flush();}
+  const telegram=node("section",null,"dash-card");
+  async function paintTelegram(){
+   telegram.replaceChildren(node("h3","Telegram reminders"));
+   if(!w.Server||!Server.capabilities||!Server.capabilities()?.telegram){telegram.append(node("p","Cloud Telegram reminders are not activated."));return;}
+   const r=await Server.cloud("/api/telegram/status","GET");if(closed)return;if(!r.ok){telegram.append(node("p","Telegram status unavailable."));return;}
+   if(!r.data.linked){telegram.append(button("Generate private pairing link",async()=>{if(!confirm("Create a one-time Telegram account link?"))return;const link=await Server.cloud("/api/telegram/link","POST",{});if(!link.ok){status.textContent="Link unavailable: "+link.code;return;}if(typeof link.data.url!=="string"||!/^https:\/\/t\.me\/[A-Za-z0-9_]+\?start=[A-Za-z0-9_-]{43}$/.test(link.data.url))return;const a=node("a","Open Telegram and press Start","btn btn--ghost");a.href=link.data.url;a.target="_blank";a.rel="noopener noreferrer";telegram.append(a,button("Check connection",paintTelegram));}));return;}
+   telegram.append(node("p","Linked. Only reminder titles you explicitly send are shared with Telegram."),button("Schedule on Telegram",async()=>{const title=taskText.value.trim(),t=Date.parse(due.value);if(!title||!Number.isFinite(t)||t<=Date.now())return status.textContent="Enter a reminder title and future time.";if(!confirm("Send this reminder title to your linked Telegram account at the chosen time?"))return;const r=await Server.cloud("/api/reminders","POST",{title,due:Math.floor(t/1000)});status.textContent=r.ok?"Reminder scheduled. Delivery is best effort.":"Reminder not scheduled: "+r.code;if(r.ok)paintTelegram();}),button("Disconnect Telegram",async()=>{if(!confirm("Disconnect and cancel pending Telegram reminders?"))return;const r=await Server.cloud("/api/telegram/link","DELETE");status.textContent=r.ok?"Disconnected.":"Could not disconnect.";if(r.ok)paintTelegram();}));
+   const items=await Server.cloud("/api/reminders","GET");if(closed||!items.ok)return;for(const item of items.data.items||[]){const row=node("div",null,"dash-card");row.append(node("p",item.title+" · "+new Date(item.due*1000).toLocaleString()+" · "+item.status),button("Delete",async()=>{if(!confirm("Delete this reminder?"))return;const r=await Server.cloud("/api/reminders","DELETE",{id:item.id});if(r.ok)paintTelegram();}));telegram.append(row);}
+  }
   function paintTasks(){tasks.replaceChildren(node("h3","Study reminders"),node("p","Local reminders appear while this workspace is open. No background or device notification is promised."));const values=readTasks();values.sort((a,b)=>a.due-b.due).forEach(x=>{const row=node("div",null,"dash-card");row.append(node("p",x.title+" · "+new Date(x.due).toLocaleString()+(x.due<=Date.now()?" · Due":"")),button("Done",()=>{writeTasks(values.filter(t=>t.id!==x.id));paintTasks();}));tasks.append(row);});}
   due.type="datetime-local";due.setAttribute("aria-label","Reminder time");taskText.maxLength=160;taskText.placeholder="Reminder title";taskText.className=due.className="input";
   add.onclick=()=>{const t=Date.parse(due.value),title=taskText.value.trim(),values=readTasks();if(!title||!Number.isFinite(t)||t<=Date.now()||values.length>=100){status.textContent="Enter a future time and title (max 100 reminders).";return;}values.push({id:crypto.randomUUID(),title,due:t});writeTasks(values);taskText.value="";paintTasks();};
@@ -56,7 +65,7 @@ A.mount=function(doc){
   }
   make.onclick=()=>{if(busy)return;plan=A.plan(goal.value,urls.value.split(/\r?\n/));evidence=[];paint();status.textContent=plan.length?"Workflow ready for your approval.":"Enter a goal first.";};
   close.onclick=()=>box.close();box.addEventListener("close",()=>{closed=true;open=false;box.remove();});
-  box.append(h,intro,goal,urls,make,status,list,tasks,taskText,due,add,close);doc.body.append(box);paintTasks();box.showModal();
+  box.append(h,intro,goal,urls,make,status,list,tasks,taskText,due,add,telegram,close);doc.body.append(box);paintTasks();paintTelegram();box.showModal();
  });
 };
 w.VerityAgentTools=A;
