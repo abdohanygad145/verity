@@ -18,6 +18,11 @@ FIREBASE_WEB_API_KEY = "REPLACE_WITH_PUBLIC_FIREBASE_WEB_KEY"
 FREE_PROVIDERS = ""
 FREE_PLAN_CONFIRMED = "false"
 FREE_SEARCH_CONFIRMED = "false"
+FREE_BROWSER_CONFIRMED = "false"
+CF_BROWSER_ACCOUNT_ID = ""
+FREE_TELEGRAM_CONFIRMED = "false"
+TELEGRAM_BOT_NAME = ""
+# ADMIN_USER_ID must be configured as an immutable account ID in a Worker secret.
 LAUNCH_CHAT_5H = "150"
 LAUNCH_CHAT_WEEK = "1500"
 LAUNCH_DEEP_5H = "50"
@@ -47,4 +52,4 @@ binding = "DB"
 database_name = "verity-staging"
 database_id = "REPLACE_WITH_NEW_D1_ID"
 [triggers]
-crons = ["0 4 * * *"]
+crons = ["0 4 * * *", "*/5 * * * *"]
