@@ -304,6 +304,9 @@
     <div class="modal__body">
       <p class="field__help" data-i18n="memoryHelp">Everything saved here is added to every new conversation. Edit or delete it anytime. You can also just say "save this" or "remember that …" in the chat.</p>
       <div class="memory-list" id="memoryList"></div>
+      <label class="memory-item"><input id="learnOptIn" type="checkbox"> Learn my study preferences from explicit statements</label>
+      <p>Personal memory is private to your workspace. You can edit or clear it. No cross-user learning or model training.</p>
+      <div class="vault-actions" id="memoryCloudControls" hidden><button id="memoryCloudLoad" type="button" class="btn btn--ghost">Load cloud memory</button><button id="memoryCloudSave" type="button" class="btn btn--ghost">Save cloud memory</button><button id="memoryCloudDelete" type="button" class="btn btn--ghost">Delete cloud memory</button></div>
       <div class="memory-add">
         <input id="memoryInput" class="input" type="text" maxlength="400" placeholder="Something you want remembered…" data-i18n-ph="memoryPlaceholder" />
         <button class="btn btn--ghost" id="memoryAdd" type="button" data-i18n="add">Add</button>
@@ -365,6 +368,7 @@
 <script src="assets/router.js"></script>
 <script src="assets/search.js"></script>
 <script src="assets/server.js"></script>
+<script src="assets/learning.js"></script>
 <script src="assets/agent.js"></script>
 <script src="assets/exam.js"></script>
 <script src="assets/visuals.js"></script>
