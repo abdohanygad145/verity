@@ -19,10 +19,13 @@
 
   function configured() { return !!SERVER_BASE; }
 
-  function post(path, body) {
+  function post(path, body, signal) {
     if (!configured()) return Promise.resolve({ ok: false, code: "no-server", message: "The server is not set up yet." });
     var ctl = new AbortController();
-    var timer = setTimeout(function () { ctl.abort(); }, 60000);
+    var cancel = function () { ctl.abort(); };
+    if (signal && signal.aborted) return Promise.resolve({ ok: false, code: "aborted" });
+    if (signal) signal.addEventListener("abort", cancel, { once: true });
+    var timer = setTimeout(cancel, 60000);
     return fetch(SERVER_BASE + path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -32,7 +35,7 @@
       return res.text().then(function (t) {
         var data = null;
         try { data = t ? JSON.parse(t) : {}; } catch (e) { data = null; }
-        if (res.ok) return { ok: true, data: data || {} };
+        if (res.ok) return data && typeof data === "object" && !Array.isArray(data) ? { ok: true, data: data } : { ok: false, code: "unavailable", message: "Invalid server response." };
         var code = "http";
         if (res.status === 429) code = "daily_limit";
         else if (res.status === 403) code = "forbidden";
@@ -45,9 +48,10 @@
       });
     }).catch(function (err) {
       clearTimeout(timer);
+      if (signal && signal.aborted) return { ok: false, code: "aborted" };
       if (err && err.name === "AbortError") return { ok: false, code: "timeout", message: "The server took too long to answer." };
       return { ok: false, code: "network", message: "Could not reach the server." };
-    }).then(function (r) { clearTimeout(timer); return r; });
+    }).then(function (r) { clearTimeout(timer); if (signal) signal.removeEventListener("abort", cancel); return r; });
   }
 
   function chat(o) {
@@ -60,9 +64,10 @@
     if (typeof o.search === "boolean") body.search = o.search;
     if (typeof o.temperature === "number") body.temperature = o.temperature;
     if (typeof o.maxTokens === "number") body.maxTokens = o.maxTokens;
-    return post("/api/chat", body).then(function (r) {
+    return post("/api/chat", body, o.signal).then(function (r) {
       if (!r.ok) return r;
       var d = r.data || {};
+      if (typeof d.text !== "string" || !d.text.trim()) return { ok: false, code: "empty", message: "The server returned no answer." };
       return {
         ok: true,
         text: String(d.text || ""),
@@ -75,7 +80,7 @@
   }
 
   function browse(o) {
-    return post("/api/browse", { url: (o && o.url) || "" }).then(function (r) {
+    return post("/api/browse", { url: (o && o.url) || "" }, o && o.signal).then(function (r) {
       if (!r.ok) return r;
       var d = r.data || {};
       return { ok: true, url: d.url || "", title: d.title || "", text: String(d.text || "") };
