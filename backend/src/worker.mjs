@@ -27,12 +27,13 @@ async function hash(s){return b64url(new Uint8Array(await crypto.subtle.digest("
 function bounded(raw,fallback,min,max){const n=Number(raw);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;}
 function cookie(req,name){return (req.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1)||"";}
 function cookieValue(name,value,maxAge){return name+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+maxAge;}
-function protect(response,api=true,ocr=false){
+function protect(response,api=true,ocr=false,local=false){
  const h=new Headers(response.headers);
  h.set("X-Content-Type-Options","nosniff");h.set("X-Frame-Options","DENY");
  h.set("Referrer-Policy","no-referrer");h.set("Cross-Origin-Opener-Policy","same-origin");
  h.set("Permissions-Policy","camera=(), microphone=(), geolocation=(), payment=()");
- h.set("Strict-Transport-Security","max-age=31536000");h.set("Content-Security-Policy",ocr?CSP.replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"):CSP);
+ h.set("Strict-Transport-Security","max-age=31536000");const localCSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co https://raw.githubusercontent.com https://github.com https://*.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+ h.set("Content-Security-Policy",local?localCSP:ocr?CSP.replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"):CSP);
  if(api)h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
 }
 function json(data,status=200,extra={}){return protect(new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8",...extra}}));}
@@ -429,19 +430,21 @@ async function route(req,env){
    }
    if(!publicPage&&!identity)return redirect(env.APP_ORIGIN+"/login.html");
    const ocr=p==="/ocr"||p==="/ocr/"||p==="/ocr.html"||p.startsWith("/assets/ocr/vendor/");
+   const local=p==="/local"||p==="/local/"||p==="/local.html"||p.startsWith("/assets/local/");
+   if(local&&env.LOCAL_AI_ENABLED!=="true")fail(404,"not_found");
    const asset=await env.ASSETS.fetch(req);
    if(identity&&/text\/html/i.test(asset.headers.get("Content-Type")||"")){
      const scope=await hash("verity-local:"+identity.id);
-     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true,ocr);
+     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true,ocr,local);
    }
-   return protect(asset,false,ocr);
+   return protect(asset,false,ocr,local);
  }
  if(p==="/api/auth/config"&&m==="GET")return json({email:firebaseReady(env),apiKey:firebaseReady(env)?env.FIREBASE_WEB_API_KEY:null,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)});
  if(p==="/api/auth/exchange"&&m==="POST")return emailSession(req,env);
  const u=await session(req,env);
  const accountScope=u?await hash("verity-local:"+u.id):null;
  if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:!!(u&&telegramReady(env)),browse:!!(u&&browserReady(env)),guest:false,images:!!(u&&imageModels(env).length),support:!!(u&&env.DATA_KEY_V1)});
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:!!(u&&telegramReady(env)),browse:!!(u&&browserReady(env)),guest:false,localAI:!!(u&&env.LOCAL_AI_ENABLED==="true"),images:!!(u&&imageModels(env).length),support:!!(u&&env.DATA_KEY_V1)});
  if(p.startsWith("/api/admin/"))return adminRoute(req,env,u,p);
  if(p==="/api/memory")return memoryRoute(req,env,u);
  if(p==="/api/support"&&m==="POST")return supportRoute(req,env,u);
