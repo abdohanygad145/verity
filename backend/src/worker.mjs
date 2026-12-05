@@ -16,7 +16,7 @@ const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/ser
 const SESSION = "__Host-verity_session", FLOW = "__Host-verity_flow";
 const MAX_BODY = 2 * 1024 * 1024, MAX_WORKSPACE = 480 * 1024;
 const AUTH_SECONDS = 24 * 60 * 60;
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov https://verity.verity-study.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov https://verity.verity-study.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 function now(){return Math.floor(Date.now()/1000);}
 function fail(status,code,details){const e=Error(code);e.status=status;e.details=details;throw e;}
 function b64(data){let s="";for(let i=0;i<data.length;i+=16384)s+=String.fromCharCode(...data.subarray(i,i+16384));return btoa(s);}
@@ -248,9 +248,9 @@ async function model(req,env,u){
  }finally{if(slot)await release(env.DB,slot,token).catch(()=>{});await release(env.DB,u.id,token).catch(()=>{});}
 }
 const medicalSites="(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
-async function search(req,env,u){
+async function search(req,env,u,local=false){
  sameOrigin(req,env);requireUser(u);if(env.FREE_PLAN_CONFIRMED!=="true"||env.FREE_SEARCH_CONFIRMED!=="true"||!env.SERPER_API_KEY)fail(503,"search_unavailable");
- const b=await body(req,4096);if(typeof b.operation!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.operation)||!await env.DB.prepare("SELECT 1 AS ok FROM study_operations WHERE user_id=? AND token_hash=? AND expires>?").bind(u.id,await hash(b.operation),now()).first())fail(403,"operation_required");if(typeof b.q!=="string"||b.q.length<3||b.q.length>200||/@|https?:\/\/|\b\d{7,}\b/i.test(b.q))fail(400,"bad_query");
+ const b=await body(req,4096);if(local&&env.LOCAL_AI_ENABLED!=="true")fail(404,"not_found");if(!local&&(typeof b.operation!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.operation)||!await env.DB.prepare("SELECT 1 AS ok FROM study_operations WHERE user_id=? AND token_hash=? AND expires>?").bind(u.id,await hash(b.operation),now()).first()))fail(403,"operation_required");if(typeof b.q!=="string"||b.q.length<3||b.q.length>200||/@|https?:\/\/|\b\d{7,}\b/i.test(b.q))fail(400,"bad_query");
  await reserve(env,"search-user",u.id,30);await reserve(env,"search-global","all",200);
  const r=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"Content-Type":"application/json","X-API-KEY":env.SERPER_API_KEY},body:JSON.stringify({q:b.q+(b.medical?" "+medicalSites:""),num:8}),signal:AbortSignal.timeout(12000),redirect:"error"});
  if(!r.ok)fail(503,"search_unavailable");const j=await r.json();
@@ -460,6 +460,7 @@ async function route(req,env){
  if(p==="/api/workspace")return workspace(req,env,u);
  if(p==="/api/model"&&m==="POST")return model(req,env,u);
  if(p==="/api/chat"&&m==="POST")fail(410,"use_study_operation");
+ if(p==="/api/search/local"&&m==="POST")return search(req,env,u,true);
  if(p==="/api/search"&&m==="POST")return search(req,env,u);
  if(p==="/api/feedback"&&m==="POST"){sameOrigin(req,env);requireUser(u);const b=await body(req,1024);if(!["incorrect","unsupported_source","unclear","other"].includes(b.category))fail(400,"bad_feedback");await reserve(env,"feedback",u.id,20);await env.DB.prepare("INSERT INTO feedback(id,user_id,category,created) VALUES(?,?,?,?)").bind(random(),u.id,b.category,now()).run();return json({ok:true});}
  fail(404,"not_found");
