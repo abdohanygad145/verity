@@ -54,14 +54,9 @@
       id: "exam",
       icon: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9.5 8.5l1.5 1.5 3-3M9.5 15l1.5 1.5 3-3"/></svg>',
       name: { ar: "Exam", en: "Exam" },
-      hint: { ar: "Full exam with model answers and marks", en: "Full exam with model answers and marks" },
+      hint: { ar: "امتحان تفاعلي وتصحيح فوري", en: "Interactive exam with instant feedback" },
       instructions:
-        "اعمل امتحان على المادة دي.\n" +
-        "- ١٠ أسئلة اختيار من متعدد + ٣ أسئلة مقالية قصيرة.\n" +
-        "- حدّد درجة كل سؤال.\n" +
-        "- بعد الأسئلة، حط «نموذج الإجابة» بالدرجات، وإزاي تتوزّع الدرجات على كل جزء من الإجابة.\n" +
-        "- في الآخر، قوللي أركز على إيه لو درجتي وحشة.\n" +
-        "متحطش الإجابة جوه سؤال الاختيار، ومتحطش أي تعليق بين الأسئلة."
+        "اعمل امتحان اختيار من متعدد من المادة المتاحة، بأربع اختيارات وإجابة واحدة صحيحة. اشرح كل اختيار، وراجع صحة الأسئلة قبل عرضها. التزم بالمصدر وحدود تغطيته."
     },
     {
       id: "myfiles",
@@ -82,10 +77,10 @@
       id: "clinical",
       icon: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6v3H9z"/><path d="M15 5.5h2.5A1.5 1.5 0 0 1 19 7v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V7a1.5 1.5 0 0 1 1.5-1.5H9"/><path d="M12 11v5M9.5 13.5h5"/></svg>',
       name: { ar: "Clinical", en: "Clinical" },
-      hint: { ar: "Case reasoning out loud, then the answer", en: "Case reasoning out loud, then the answer" },
+      hint: { ar: "تحليل الحالة ومراجعة الأدلة الطبية", en: "Clinical case analysis and evidence review" },
       instructions:
         "انت بتمتحن وتذاكر حالات طبية. امشي بالترتيب ده:\n" +
-        "١. اقرأ الحالة وفكّر بصوت مسموع: الـ findings المهمة، الـ differential، وإيه اللي بيرجّح كل احتمال.\n" +
+        "١. حلّل الـ findings والـ differential، واشرح العلامات الفارقة والأدلة باختصار.\n" +
         "٢. قول إيه اللي ناقص ومحتاج تعرفه، وإيه اللي مش متأكد منه.\n" +
         "٣. بعدين الإجابة: التشخيص أو الإجراء، وليه.\n" +
         "٤. لو اختيار من متعدد: اشرح ليه كل اختيار غلط غلط، وبعدين الصح وليه.\n" +

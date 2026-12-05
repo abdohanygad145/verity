@@ -149,8 +149,12 @@
   function run(o) {
     var P = global.Providers;
     var needsVision = !!(o.images && o.images.length);
-    var tierId = classify(o.text, o.history);
+    var tierId = TIERS.some(function (t) { return t.id === o.tier; }) ? o.tier : classify(o.text, o.history);
     var chain = chainFor(tierId, needsVision, !!o.search);
+    if (o.avoidProvider) {
+      // Prefer a different provider for the reviewer; keep the original as fallback.
+      chain = chain.filter(function (c) { return c.provider.id !== o.avoidProvider; }).concat(chain.filter(function (c) { return c.provider.id === o.avoidProvider; }));
+    }
     var keys = o.keys || {};
     var attempts = [];
     var i = 0;
@@ -187,6 +191,7 @@
     }
 
     function attempt() {
+      if (o.signal && o.signal.aborted) { var stopped = Error("aborted"); stopped.aborted = true; return Promise.reject(stopped); }
       while (i < chain.length) {
         var cand = chain[i++];
         var p = cand.provider;
