@@ -27,7 +27,7 @@
    return {totals:totals,accuracy:totals.answered?Math.round(100*totals.correct/totals.answered):null,groups:rows,wrong:wrong};
  };
  D.mount=function(doc,root){
-   var chats=[];try{chats=JSON.parse(localStorage.getItem("zill.chats.v1")||"[]");}catch(_){}
+   var chats=[];try{chats=JSON.parse(localStorage.getItem((global.verityStorageKey||function(x){return x;})("zill.chats.v1"))||"[]");}catch(_){}
    var data=D.summarize(chats,global.VerityVisuals);
    function node(tag,cls,text){var n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
    var metrics=node("div","dash-metrics");[["Exams",data.totals.exams],["Answered",data.totals.answered+" / "+data.totals.questions],["Accuracy",data.accuracy===null?"—":data.accuracy+"%"]].forEach(function(p){var card=node("div","dash-card");card.appendChild(node("span","dash-label",p[0]));card.appendChild(node("strong","dash-value",String(p[1])));metrics.appendChild(card);});root.appendChild(metrics);
