@@ -38,6 +38,6 @@ document.getElementById("resetPassword").addEventListener("click",()=>perform("r
 fetch("/api/auth/config",{cache:"no-store",credentials:"same-origin"}).then(r=>{if(!r.ok)throw Error("config");return r.json();}).then(c=>{
  document.getElementById("googleLogin").hidden=!c.google;
  if(c.email&&typeof c.apiKey==="string"){key=c.apiKey;form.hidden=false;}
- say(c.google||key?"اختر طريقة تسجيل الدخول.":"خدمة تسجيل الدخول غير مفعلة بعد.");
+ say(c.google||key?"":"خدمة تسجيل الدخول غير مفعلة بعد.");
 }).catch(()=>say("خدمة تسجيل الدخول غير متاحة حاليًا."));
 })();
