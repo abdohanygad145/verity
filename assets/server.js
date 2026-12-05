@@ -56,7 +56,7 @@
    });
  }
  function search(q,medical){return canSearch()?request("","/api/search","POST",{q:q,medical:!!medical,operation:activeOperation},null,18000):Promise.resolve({ok:false,code:"search_unavailable"});}
- function localSearch(q,medical,signal){return canSearch()&&caps.localAI?request("","/api/search/local","POST",{q:q,medical:!!medical},signal,18000):Promise.resolve({ok:false,code:"search_unavailable"});}
+ function localSearch(q,medical,signal,kind){return canSearch()&&caps.localAI?request("","/api/search/local","POST",{q:q,medical:!!medical,kind:kind||"general"},signal,18000):Promise.resolve({ok:false,code:"search_unavailable"});}
  function cloud(path,method,value){return caps&&caps.authenticated?request("",path,method,value).then(function(r){if(r.code==="account_changed"||r.code==="sign_in_required")global.location.replace("/login.html");return r;}):Promise.resolve({ok:false,code:"sign_in_required"});}
  // These integrations stay unavailable until separately authenticated and audited.
  function unavailable(){return Promise.resolve({ok:false,code:"unavailable",reason:"no-server"});}
