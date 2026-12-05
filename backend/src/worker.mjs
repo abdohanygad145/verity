@@ -5,10 +5,11 @@ import { policy, usage, admit, acquire, release } from "./limits.mjs";
 // Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
 const enc = new TextEncoder(), dec = new TextDecoder();
 const GOOGLE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"), { timeoutDuration: 8000, cooldownDuration: 30000 });
+const FIREBASE_KEYS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"), {timeoutDuration:8000,cooldownDuration:30000});
 const SESSION = "__Host-verity_session", FLOW = "__Host-verity_flow";
 const MAX_BODY = 2 * 1024 * 1024, MAX_WORKSPACE = 480 * 1024;
 const AUTH_SECONDS = 24 * 60 * 60;
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'self' https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov https://verity.verity-study.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self' blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://generativelanguage.googleapis.com https://api.groq.com https://api.cloudflare.com https://api.z.ai https://integrate.api.nvidia.com https://api.x.ai https://openrouter.ai https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://google.serper.dev https://eutils.ncbi.nlm.nih.gov https://verity.verity-study.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 function now(){return Math.floor(Date.now()/1000);}
 function fail(status,code,details){const e=Error(code);e.status=status;e.details=details;throw e;}
 function b64(data){let s="";for(let i=0;i<data.length;i+=16384)s+=String.fromCharCode(...data.subarray(i,i+16384));return btoa(s);}
@@ -75,10 +76,43 @@ async function callback(req,env,url){
  if(typeof token.id_token!=="string"||token.id_token.length>20000)fail(401,"login_failed");
  let claims;try{claims=(await jwtVerify(token.id_token,GOOGLE_KEYS,{issuer:["https://accounts.google.com","accounts.google.com"],audience:env.GOOGLE_CLIENT_ID,algorithms:["RS256"],requiredClaims:["sub","exp","iat","nonce"],maxTokenAge:"10m",clockTolerance:30})).payload;}catch(_){fail(401,"invalid_identity");}
  if(claims.nonce!==flow.nonce||claims.email_verified!==true||typeof claims.sub!=="string"||!/^[A-Za-z0-9_-]{1,255}$/.test(claims.sub)||(claims.azp&&claims.azp!==env.GOOGLE_CLIENT_ID))fail(401,"invalid_identity");
- const id="google:"+claims.sub,raw=random(),old=await session(req,env);
+ let id="google:"+claims.sub;
+ if(firebaseReady(env)){
+   // Use the same Firebase identity namespace for password and Google accounts.
+   const account=await firebaseCall(env,"signInWithIdp",{postBody:new URLSearchParams({id_token:token.id_token,providerId:"google.com"}).toString(),requestUri:env.APP_ORIGIN+"/auth/callback",returnSecureToken:true,returnIdpCredential:true});
+   id=await firebaseIdentity(env,account.idToken);
+ }
+ return establishSession(req,env,id);
+}
+async function establishSession(req,env,id){
+ const raw=random(),old=await session(req,env);
  if(old)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(old.token_hash).run();
  await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO users(id,created) VALUES(?,?)").bind(id,now()),env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)").bind(await hash(raw),id,now()+AUTH_SECONDS)]);
  return redirect(env.APP_ORIGIN+"/index.html",[cookieValue(FLOW,"",0),cookieValue(SESSION,raw,AUTH_SECONDS)]);
+}
+function firebaseReady(env){return /^[a-z0-9-]{3,80}$/.test(env.FIREBASE_PROJECT_ID||"")&&typeof env.FIREBASE_WEB_API_KEY==="string"&&env.FIREBASE_WEB_API_KEY.length>15;}
+async function firebaseCall(env,action,data){
+ if(!firebaseReady(env))fail(503,"email_auth_unavailable");
+ const res=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:"+action+"?key="+encodeURIComponent(env.FIREBASE_WEB_API_KEY),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data),signal:AbortSignal.timeout(10000),redirect:"error"});
+ if(!res.ok)fail(res.status===429?429:401,"identity_provider_rejected");
+ return res.json();
+}
+async function firebaseIdentity(env,token){
+ if(typeof token!=="string"||token.length>20000)fail(401,"invalid_identity");
+ let c;try{c=(await jwtVerify(token,FIREBASE_KEYS,{issuer:"https://securetoken.google.com/"+env.FIREBASE_PROJECT_ID,audience:env.FIREBASE_PROJECT_ID,algorithms:["RS256"],requiredClaims:["sub","iat","exp","auth_time"],maxTokenAge:"10m",clockTolerance:30})).payload;}catch(_){fail(401,"invalid_identity");}
+ if(typeof c.sub!=="string"||c.sub.length<1||c.sub.length>128||c.email_verified!==true||!Number.isFinite(c.auth_time)||c.auth_time>now()+30||now()-c.auth_time>600)fail(403,"verify_email_or_sign_in_again");
+ const a=await firebaseCall(env,"lookup",{idToken:token}),u=a.users?.[0];
+ if(!u||u.localId!==c.sub||u.emailVerified!==true||u.disabled||Number(u.validSince||0)>c.auth_time)fail(403,"invalid_identity");
+ return "firebase:"+c.sub;
+}
+async function emailSession(req,env){
+ sameOrigin(req,env);await reserve(env,"email-exchange",await ipId(req,env),12,600);
+ const b=await body(req,24000),id=await firebaseIdentity(env,b.idToken);
+ // Session cookie is returned as JSON for fetch, not an auto-followed redirect.
+ const raw=random(),old=await session(req,env);
+ if(old)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(old.token_hash).run();
+ await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO users(id,created) VALUES(?,?)").bind(id,now()),env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)").bind(await hash(raw),id,now()+AUTH_SECONDS)]);
+ return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,raw,AUTH_SECONDS)});
 }
 async function dataKey(env,version,usage){
  if(![1,2,3].includes(version))fail(503,"key_unavailable");
@@ -205,10 +239,12 @@ async function route(req,env){
  if(p==="/auth/callback"&&m==="GET")return callback(req,env,url);
  if(!p.startsWith("/api/")){
    if(p.startsWith("/auth/"))fail(404,"not_found");
-   if(["/","/index.html","/dashboard.html"].includes(p)&&!await session(req,env))return redirect(env.APP_ORIGIN+"/login.html");
+   if((["/","/index","/index.html","/dashboard","/dashboard.html"].includes(p))&&!await session(req,env))return redirect(env.APP_ORIGIN+"/login.html");
    if(!["GET","HEAD"].includes(m))fail(405,"method_not_allowed");
    return protect(await env.ASSETS.fetch(req),false);
  }
+ if(p==="/api/auth/config"&&m==="GET")return json({email:firebaseReady(env),apiKey:firebaseReady(env)?env.FIREBASE_WEB_API_KEY:null,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)});
+ if(p==="/api/auth/exchange"&&m==="POST")return emailSession(req,env);
  const u=await session(req,env);
  if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
  if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await usage(env.DB,u.id,now(),policy(env)));}
