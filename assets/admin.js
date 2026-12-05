@@ -1,6 +1,6 @@
 (async function(){
  "use strict";const $=id=>document.getElementById(id),status=$("adminStatus");
- const keys=["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_CEREBRAS","DISABLE_NVIDIA","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE","GLOBAL_DAILY_CALLS","GLOBAL_CONCURRENT_MODELS",...["CHAT","DEEP","CLINICAL","EXAM","FILES","IMAGES"].flatMap(c=>["LAUNCH_"+c+"_5H","LAUNCH_"+c+"_WEEK"])];
+ const keys=["PAUSED","DISABLE_GEMINI","DISABLE_GROQ","DISABLE_CEREBRAS","DISABLE_NVIDIA","DISABLE_SAMBANOVA","DISABLE_OPENROUTER","DISABLE_CLOUDFLARE","GLOBAL_DAILY_CALLS","GLOBAL_CONCURRENT_MODELS",...["CHAT","DEEP","CLINICAL","EXAM","FILES","IMAGES"].flatMap(c=>["LAUNCH_"+c+"_5H","LAUNCH_"+c+"_WEEK"])];
  keys.forEach(k=>{const n=document.createElement("option");n.value=k;n.textContent=k;$("settingKey").append(n);});
  function add(root,title,value){const card=document.createElement("div");card.className="dash-card";const l=document.createElement("span");l.textContent=title;const v=document.createElement("strong");v.className="dash-value";v.textContent=String(value);card.append(l,v);root.append(card);}
  let snapshot=null;
