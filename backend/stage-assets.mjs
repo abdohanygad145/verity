@@ -5,7 +5,7 @@ import { build } from "esbuild";
 const base=fileURLToPath(new URL("../",import.meta.url));
 const target=resolve(base,"backend/public");
 await rm(target,{recursive:true,force:true});await mkdir(target,{recursive:true});
-for(const name of ["index.html","login.html","dashboard.html","ocr.html","local.html","media.html","offline.html","about.html","manifest.webmanifest","sw.js","assets"]){await cp(resolve(base,name),resolve(target,name),{recursive:true});}
+for(const name of ["index.html","login.html","dashboard.html","study-export.html","ocr.html","local.html","media.html","offline.html","about.html","manifest.webmanifest","sw.js","assets"]){await cp(resolve(base,name),resolve(target,name),{recursive:true});}
 const deps=resolve(base,"backend/node_modules"),ocr=resolve(target,"assets/ocr/vendor");
 await mkdir(resolve(ocr,"core"),{recursive:true});await mkdir(resolve(ocr,"lang"),{recursive:true});
 for(const file of ["tesseract.min.js","worker.min.js"])await cp(resolve(deps,"tesseract.js/dist",file),resolve(ocr,file));

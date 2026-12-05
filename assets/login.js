@@ -8,7 +8,9 @@ async function api(action,data){
  const j=await r.json();if(!r.ok){const e=Error("auth");e.code=j.error?.message||"";throw e;}return j;
 }
 async function exchange(idToken){
- const r=await fetch("/api/auth/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken}),credentials:"same-origin",cache:"no-store",redirect:"error"});if(!r.ok)throw Error("session");location.replace("/index.html");
+ const r=await fetch("/api/auth/exchange",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({idToken}),credentials:"same-origin",cache:"no-store",redirect:"error"});
+ if(!r.ok){let code="session";try{const j=await r.json();if(j&&j.error)code=j.error;}catch(_){}const e=Error("session");e.code=code;throw e;}
+ location.replace("/index.html");
 }
 function validEmail(){return email.reportValidity();}
 async function perform(action){
@@ -27,7 +29,7 @@ async function perform(action){
    await api("sendOobCode",{requestType:"VERIFY_EMAIL",idToken:j.idToken});say("بعتنالك رسالة تحقق. افتح الرابط في بريدك، وبعدها سجّل الدخول من جديد.");return;
   }
   await exchange(j.idToken);
- }catch(e){say(/TOO_MANY|QUOTA|LIMIT/.test(e.code||"")?"طلبات التسجيل كثيرة حاليًا. جرّب لاحقًا.":"تعذر تسجيل الدخول أو إرسال رسالة التحقق. راجع البيانات أو جرّب لاحقًا.");}
+ }catch(e){say(e.code==="account_blocked"?"هذا الحساب موقوف حالياً. تواصل مع الدعم الفني.":/TOO_MANY|QUOTA|LIMIT/.test(e.code||"")?"طلبات التسجيل كثيرة حاليًا. جرّب لاحقًا.":"تعذر تسجيل الدخول أو إرسال رسالة التحقق. راجع البيانات أو جرّب لاحقًا.");}
  finally{password.value="";busy(false);}
 }
 form.addEventListener("submit",e=>{e.preventDefault();perform("signin");});
