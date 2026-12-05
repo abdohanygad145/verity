@@ -32,7 +32,7 @@ let searchConsent=false;
 $("localForm").onsubmit=async e=>{
  e.preventDefault();if(!engine||busy)return;
  const q=input.value.trim();if(!E.safeQuery(q)){status.textContent="اكتب سؤالًا قصيرًا بدون بريد أو رابط أو أرقام تعريفية.";return;}
- if(!searchConsent){if(!confirm("سيتم إرسال نص السؤال إلى خدمات البحث العامة. لا ترسل بيانات خاصة أو معلومات مرضى. هل توافق؟"))return;searchConsent=true;}
+ if(!E.cloudOnly(q)&&!searchConsent){if(!confirm("سيتم إرسال استعلام السؤال إلى خدمات البحث العامة. لا ترسل بيانات خاصة أو معلومات مرضى. هل توافق؟"))return;searchConsent=true;}
  busy=true;stopped=false;buttons();input.value="";message("user",q);const reply=message("assistant","جارٍ البحث عن المصادر…");const current=epoch;
  try{
  if(E.cloudOnly(q)){handoff(q,reply);return;}
