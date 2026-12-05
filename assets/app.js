@@ -1426,7 +1426,7 @@
     if(!n)return;
     var ar=state.ui.lang==="ar",stop=quotaBlock(),lines=[],t=Math.floor(Date.now()/1000);
     function date(v){return v?new Date(v*1000).toLocaleString(ar?"ar-EG":"en-GB",{dateStyle:"medium",timeStyle:"short"}):"—";}
-    var names=ar?{chat:"الشات",deep:"التفكير العميق",clinical:"الحالات الطبية",exam:"الامتحانات",files:"الملفات المرسلة"}:{chat:"Chat",deep:"Deep think",clinical:"Clinical",exam:"Exams",files:"Submitted files"};
+    var names=ar?{chat:"الشات",deep:"التفكير العميق",clinical:"الحالات الطبية",exam:"الامتحانات",files:"الملفات المرسلة",images:"إنشاء الصور"}:{chat:"Chat",deep:"Deep think",clinical:"Clinical",exam:"Exams",files:"Submitted files",images:"Images"};
     if(u&&u.categories)Object.keys(names).forEach(function(c){
       var x=u.categories[c];if(!x)return;
       var short=x.short.resetAt&&x.short.resetAt<=t?x.short.limit:x.short.remaining;
