@@ -626,7 +626,9 @@
     var la = (t.match(LA_LETTER) || []).length;
     if (!ar) return "ltr";
     if (!la) return "rtl";
-    return ar / (ar + la) >= 0.3 ? "rtl" : "ltr";
+    var first=t.match(/[\u0621-\u064A A-Za-z]/g)||[];
+    var leading=first.find(function(c){return c!==" ";})||"";
+    return /[\u0621-\u064A]/.test(leading)||ar/(ar+la)>=0.3 ? "rtl" : "ltr";
   }
 
   // السهم في سطر عربي ملتبس (بيتقلب مع البيدي)، فبينكتب بالكلام
