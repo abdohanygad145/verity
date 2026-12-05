@@ -24,6 +24,7 @@
 
   /* ---------- عدّاد الاستهلاك اليومي (في المتصفح) ---------- */
   var LS_USAGE = "zill.usage.v1";
+  var LS_COOL = "zill.cool.v1";
   var cooldown = {};
 
   function store() {
@@ -66,9 +67,31 @@
     return (loadUsage().counts[p.id] || 0) >= cap;
   }
 
-  function coolDown(id) { cooldown[id] = Date.now() + 60000; }
+  // التهدئة بعد 429 بتتحفظ في المتصفح، ومحترمة Retry-After لما المزوّد يبعته
+  function loadCooldowns() {
+    var s = store();
+    if (!s) return {};
+    try {
+      var raw = JSON.parse(s.getItem(LS_COOL) || "{}") || {};
+      var now = Date.now(), out = {};
+      Object.keys(raw).forEach(function (k) { if (raw[k] > now) out[k] = raw[k]; });
+      return out;
+    } catch (e) { return {}; }
+  }
+  function saveCooldowns() {
+    var s = store();
+    if (!s) return;
+    try { s.setItem(LS_COOL, JSON.stringify(cooldown)); } catch (e) {}
+  }
+  cooldown = loadCooldowns();
+
+  function coolDown(id, seconds) {
+    var secs = Math.max(30, Math.min(seconds || 60, 3600));
+    cooldown[id] = Date.now() + secs * 1000;
+    saveCooldowns();
+  }
   function isCooling(id) { return !!(cooldown[id] && cooldown[id] > Date.now()); }
-  function resetCooldowns() { cooldown = {}; }
+  function resetCooldowns() { cooldown = {}; saveCooldowns(); }
 
   /* ---------- التصنيف ---------- */
   var DEEP = /(بالتفصيل|اشرح بالتفصيل|قارن|مقارنة|الفرق بين|حلّل|حلل|تحليل|استنتج|برهن|ليه|لماذا|اسباب|أسباب|مراجعة شاملة|خطوة بخطوة|منهجية|سؤال مقالي|اكتب كود|صحّح الكود|debug|compare|analyz|step[- ]by[- ]step|reason|derive|evaluate|essay)/i;
@@ -139,6 +162,14 @@
       return Promise.reject(nk);
     }
 
+    // حجم الحمولة الحقيقي (نص + صور تقديرية) عشان نتخطى المزوّد اللي مش هيستحملها
+    var payloadChars = (o.system || "").length;
+    (o.messages || []).forEach(function (m) {
+      if (!m) return;
+      payloadChars += String(m.content || "").length;
+      payloadChars += (m.images || []).length * 90000;
+    });
+
     var usable = chain.some(function (c) { return (keys[c.provider.id] || "").trim(); });
     if (!usable) {
       var nu = P.ProviderError(needsVision ? "novision" : "exhausted", "no usable provider");
@@ -164,7 +195,7 @@
         if (!key) { attempts.push({ provider: p.id, code: "nokey" }); continue; }
         if (isCooling(p.id)) { attempts.push({ provider: p.id, code: "cooldown" }); continue; }
         if (atDailyCap(p)) { attempts.push({ provider: p.id, code: "daily" }); continue; }
-        if (p.maxChars && (o.text || "").length > p.maxChars) { attempts.push({ provider: p.id, code: "toolong" }); continue; }
+        if (p.maxChars && payloadChars > p.maxChars) { attempts.push({ provider: p.id, code: "toolong", size: payloadChars }); continue; }
 
         var modelPromise = o.search && p.searchModel
           ? Promise.resolve({ id: p.searchModel, vision: false })
@@ -192,11 +223,12 @@
               return null;
             }
             bump(p.id);
-            return { tier: tierId, attempts: attempts };
+            attempts.push({ provider: p.id, code: "ok", model: model.id, status: 200 });
+            return { tier: tierId, attempts: attempts, provider: p.id, model: model.id };
           }).catch(function (err) {
             if (err && err.aborted) throw err;
-            attempts.push({ provider: p.id, code: (err && err.code) || "unknown" });
-            if (err && err.code === "rate") coolDown(p.id);
+            attempts.push({ provider: p.id, code: (err && err.code) || "unknown", status: (err && err.status) || 0, model: model.id });
+            if (err && err.code === "rate") coolDown(p.id, err.retryAfter);
             if (o.onReset) o.onReset();
             return null;
           });
