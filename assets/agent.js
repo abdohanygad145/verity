@@ -164,6 +164,25 @@
     return { used: b.used, limit: DAILY_DEEP_LIMIT, left: Math.max(0, DAILY_DEEP_LIMIT - b.used) };
   };
 
+  /* ---------- عدّاد النداءات: كل نداء للموديل بيتحسب، عشان يشوف تكلفة كل سؤال ---------- */
+  var LS_CALLS = "zill.calls.v1";
+
+  function callsState() {
+    var raw = null;
+    try { raw = JSON.parse(window.localStorage.getItem(LS_CALLS) || "null"); } catch (e) { raw = null; }
+    if (!raw || raw.date !== todayKey() || typeof raw.count !== "number") raw = { date: todayKey(), count: 0 };
+    return raw;
+  }
+
+  A.countCall = function () {
+    var st = callsState();
+    st.count += 1;
+    try { window.localStorage.setItem(LS_CALLS, JSON.stringify(st)); } catch (e) {}
+    return st.count;
+  };
+
+  A.callsToday = function () { return callsState().count; };
+
   A.consumeBudget = function () {
     var b = budgetState();
     b.used += 1;
@@ -205,17 +224,18 @@
       "- متخترعش مرجع ولا رقم صفحة ولا جرعة.";
   }
 
-  function wantsDeep(req, text) {
-    if (req.mode === "deep") return true;
-    if (req.mode === "fast") return false;
-    var t = text || "";
-    if (req.skill && req.skill.id === "research") return true;
-    if (req.skill && req.skill.id === "clinical") return true;
-    if (isClinical(t)) return true;
-    if (t.length > 600) return true;
-    if (/\d/.test(t) && /(احسب|كام|نسبة|جرعة|معدل|معدّل|[+\-*\/=×÷])/.test(t)) return true;
-    if (/(ابحث|أحدث|احدث|قارن|مصادر|مراجع|إحصائي|احصائي|دراسة حديثة|2025|2026)/.test(t)) return true;
-    return false;
+  // النداءات بقت محسوبة: السؤال العادي نداء واحد بس.
+  // Deep think هو الحاجة الوحيدة اللي بتشتري خطوات زيادة، وسقفها نداءين (خطة + مسودة).
+  function wantsDeep(req) {
+    return req.mode === "deep";
+  }
+
+  // مراجعة ذاتية جوه نفس النداء بدل نداء مراجعة منفصل
+  function selfCheck(lang) {
+    if (lang === "en") {
+      return "Before you answer, check yourself once inside this same reply: every number you used, every dose, every date and every claim. Drop or mark as uncertain anything you cannot support from the material or the sources above, and never invent a reference or a page number.";
+    }
+    return "قبل ما ترد، راجع نفسك مرة واحدة جوه نفس الرد: كل رقم استخدمته، كل جرعة، كل تاريخ، وكل معلومة. أي حاجة مش مسنودة بالمادة أو المصادر اللي فوق، يا إما تشيلها يا إما تقول إنها غير مؤكدة، ومتخترعش مرجع ولا رقم صفحة.";
   }
 
   function wantsSearch(req, text) {
@@ -310,6 +330,7 @@
   function runOnce(o) {
     var acc = "";
     var sources = [];
+    A.countCall();
     return window.Router.run({
       text: o.text,
       messages: o.messages,
@@ -394,7 +415,8 @@
             draftSystem += "\n\n" + searchBlock(sr.results, lang) + "\n\n" + searchRules(lang, sr.results.length > 0);
           }
           var planned = draftSystem + "\n\n" +
-            (lang === "en" ? "Plan to follow:\n" : "خطة العمل اللي لازم تنفذها:\n") + plan.text;
+            (lang === "en" ? "Plan to follow:\n" : "خطة العمل اللي لازم تنفذها:\n") + plan.text +
+            "\n\n" + selfCheck(lang);
           return runOnce({
           text: q, messages: messages, images: images,
           system: planned,
@@ -408,34 +430,25 @@
       .then(function (draft) {
         draftText = draft.text;
         sources = sources.concat(draft.sources || []);
-        step({ kind: "draft", text: draftText });
-        if (!draftText) return null;
-        var vq = (lang === "en" ? "Question:\n" : "السؤال:\n") + q +
-          "\n\n" + (lang === "en" ? "Draft answer:\n" : "المسودة:\n") + draftText;
-        var vs = verifySystem(lang);
-        if (clinical) vs += "\n\n" + clinicalRules(lang) +
-          "\n\n" + (lang === "en"
-            ? "Check the clinical reasoning specifically: does the answer fit every finding given, is any important differential missing, is any dose or value wrong, is any dangerous alternative left out?"
-            : "راجع التفكير السريري تحديدًا: هل الإجابة ماشية مع كل الـ findings؟ هل فيه differential مهم اتنسى؟ هل أي جرعة أو قيمة غلط؟ هل فيه بديل خطير لازم يتذكر؟");
-        return runOnce({
-          text: vq, messages: [{ role: "user", content: vq }],
-          system: vs, temperature: 0.1, maxTokens: req.maxTokens,
-          keys: req.keys, signal: req.signal
-        }).catch(function () { return null; });
-      })
-      .then(function (ver) {
-        var finalText = (ver && ver.text && ver.text.length > 2) ? ver.text : draftText;
-        if (!finalText) throw new Error("empty");
-        if (req.onReset) req.onReset();
-        if (req.onDelta) req.onDelta(finalText);
-        return { text: finalText + (req.showSources === false ? "" : sourcesBlock(sources, lang)), sources: sources, deep: true, reasoning: { plan: planText, draft: draftText, steps: steps, ms: Date.now() - startedAt } };
+        if (!draftText) throw new Error("empty");
+        return {
+          text: draftText + (req.showSources === false ? "" : sourcesBlock(sources, lang)),
+          sources: sources,
+          deep: true,
+          calls: 2,
+          reasoning: { plan: planText, draft: draftText, steps: steps, calls: 2, ms: Date.now() - startedAt }
+        };
       })
       .catch(function (err) {
         if (err && err.aborted) throw err;
-        if (draftText) {
-          if (req.onReset) req.onReset();
-          if (req.onDelta) req.onDelta(draftText);
-          return { text: draftText + (req.showSources === false ? "" : sourcesBlock(sources, lang)), sources: sources, deep: true, reasoning: { plan: planText, draft: draftText, steps: steps, ms: Date.now() - startedAt } };
+        if (planText) {
+          return {
+            text: "",
+            sources: sources,
+            deep: true,
+            calls: 2,
+            reasoning: { plan: planText, draft: "", steps: steps, calls: 2, ms: Date.now() - startedAt }
+          };
         }
         throw err;
       });
@@ -465,8 +478,7 @@
     req.clinical = isClinical(classifyText) || (req.skill && req.skill.id === "clinical");
     req.hasImages = images.length > 0;
 
-    if (wantsDeep(req, classifyText) && A.budget().left > 0) {
-      A.consumeBudget();
+    if (wantsDeep(req)) {
       return pipeline(req, messages, images);
     }
 
@@ -476,11 +488,12 @@
     var wantsWeb = wantsSearch(req, classifyText);
     return gatherSearch(req, classifyText, singleLang).then(function (sr) {
       if (sr.attempted && req.onStep) req.onStep({ kind: "search", text: searchStepText(sr, singleLang) });
-      var system = buildSystem(req);
+      var system = buildSystem(req) + "\n\n" + selfCheck(singleLang);
       if (sr.attempted) {
         src = src.concat(webSources(sr.results));
         system += "\n\n" + searchBlock(sr.results, singleLang) + "\n\n" + searchRules(singleLang, sr.results.length > 0);
       }
+      A.countCall();
       return window.Router.run({
         text: classifyText,
         messages: messages,
@@ -508,6 +521,7 @@
           text: acc + (req.showSources === false ? "" : sourcesBlock(src, singleLang)),
           sources: src,
           tier: (r && r.tier) || null,
+          calls: 1,
           deep: false
         };
       });
