@@ -121,3 +121,6 @@ html.classic-ui[dir="ltr"] .msg--user{justify-content:flex-end;}
 .classic-ui .answer-prose pre code{white-space:pre;overflow-wrap:normal;}
 .classic-ui .answer-prose blockquote{border-inline-start:2px solid var(--line-strong);padding-inline-start:14px;margin:16px 0;color:var(--ink-2);}
 @media(max-width:480px){.classic-ui .answer-prose{font-size:16px;line-height:1.8;}.classic-ui .answer-prose h2{font-size:19px;}.classic-ui .answer-prose h3{font-size:17px;}.classic-ui .answer-table-scroll th,.classic-ui .answer-table-scroll td{padding:9px 10px;}}
+
+/* Authenticated public workspace uses server-managed keys exclusively. */
+html[data-account-scope] .legacy-api-settings { display:none !important; }
