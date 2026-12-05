@@ -5,7 +5,8 @@ export const CATEGORIES=Object.freeze({
  deep:{short:50,week:300,stages:3},
  clinical:{short:50,week:300,stages:3},
  exam:{short:20,week:100,stages:2},
- files:{short:20,week:100,stages:0}
+ files:{short:20,week:100,stages:0},
+ images:{short:5,week:25,stages:0}
 });
 export function launchPolicy(env,category){
  const base=CATEGORIES[category];if(!base)return null;
@@ -20,7 +21,7 @@ export async function allUsage(db,id,t,env){
  return {categories,serverTime:t,unit:"operation",short:categories.chat.short,week:categories.chat.week,retryAt:null};
 }
 export async function begin(db,id,t,env,category,files,token,tokenHash){
- if(!Object.hasOwn(CATEGORIES,category)||category==="files"||!Number.isInteger(files)||files<0||files>4)return {ok:false,code:"bad_operation"};
+ if(!Object.hasOwn(CATEGORIES,category)||["files","images"].includes(category)||!Number.isInteger(files)||files<0||files>4)return {ok:false,code:"bad_operation"};
  if(!await acquire(db,id,t,token))return {ok:false,code:"request_in_progress",retryAt:t+5};
  try{
   const existing=await db.prepare("SELECT expires FROM study_operations WHERE user_id=? AND expires>?").bind(id,t).first();
