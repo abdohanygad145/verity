@@ -21,7 +21,7 @@
      ============================================================ */
   A.loadMemory = function () {
     try {
-      var raw = window.localStorage.getItem(LS_MEMORY);
+      var raw = (window.VerityStorage?window.VerityStorage.store:window.localStorage).getItem(LS_MEMORY);
       var saved = raw ? JSON.parse(raw) : [];
       if (!Array.isArray(saved)) return [];
       return saved
@@ -40,7 +40,7 @@
 
   A.saveMemory = function (facts) {
     try {
-      window.localStorage.setItem(LS_MEMORY, JSON.stringify(facts || []));
+      (window.VerityStorage?window.VerityStorage.store:window.localStorage).setItem(LS_MEMORY, JSON.stringify(facts || []));
       return true;
     } catch (e) {
       return false;
@@ -210,7 +210,7 @@
 
   function budgetState() {
     var raw = null;
-    try { raw = JSON.parse(window.localStorage.getItem(LS_BUDGET) || "null"); } catch (e) { raw = null; }
+    try { raw = JSON.parse((window.VerityStorage?window.VerityStorage.store:window.localStorage).getItem(LS_BUDGET) || "null"); } catch (e) { raw = null; }
     if (!raw || raw.date !== todayKey()) raw = { date: todayKey(), used: 0 };
     return raw;
   }
@@ -225,7 +225,7 @@
 
   function callsState() {
     var raw = null;
-    try { raw = JSON.parse(window.localStorage.getItem(LS_CALLS) || "null"); } catch (e) { raw = null; }
+    try { raw = JSON.parse((window.VerityStorage?window.VerityStorage.store:window.localStorage).getItem(LS_CALLS) || "null"); } catch (e) { raw = null; }
     if (!raw || raw.date !== todayKey() || typeof raw.count !== "number") raw = { date: todayKey(), count: 0 };
     return raw;
   }
@@ -233,7 +233,7 @@
   A.countCall = function () {
     var st = callsState();
     st.count += 1;
-    try { window.localStorage.setItem(LS_CALLS, JSON.stringify(st)); } catch (e) {}
+    try { (window.VerityStorage?window.VerityStorage.store:window.localStorage).setItem(LS_CALLS, JSON.stringify(st)); } catch (e) {}
     return st.count;
   };
 
@@ -242,7 +242,7 @@
   A.consumeBudget = function () {
     var b = budgetState();
     b.used += 1;
-    try { window.localStorage.setItem(LS_BUDGET, JSON.stringify(b)); } catch (e) {}
+    try { (window.VerityStorage?window.VerityStorage.store:window.localStorage).setItem(LS_BUDGET, JSON.stringify(b)); } catch (e) {}
     return A.budget();
   };
 
