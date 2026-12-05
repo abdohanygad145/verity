@@ -20,6 +20,7 @@
     keys: (function () {
       var k = {};
       Object.keys(P.registry).forEach(function (id) { k[id] = ""; });
+      k.search = "";
       return k;
     })(),
     temperature: 0.7,
@@ -1457,8 +1458,8 @@
 
   function requestMessages(chat) {
     var list = chat.messages.filter(function (m) {
-      return m.role === "user" || (m.role === "assistant" && m.content);
-    });
+      return m.role === "user" || (m.role === "assistant" && m.content && !m.error && !m.interrupted);
+    }).slice(-32);
 
     return list.map(function (m) {
       var content = m.content || "";
@@ -1673,7 +1674,7 @@
       chip.appendChild(rm);
       el.attachStrip.appendChild(chip);
 
-      if (att && att.truncated && att.pagesRead && att.pages) {
+      if (att && att.truncated && att.pagesRead && att.pages && att.pagesRead < Math.min(att.pages,300) && att._file) {
         var more = document.createElement("button");
         more.type = "button";
         more.className = "file-chip__more";
@@ -1681,14 +1682,15 @@
         more.addEventListener("click", function () {
           more.disabled = true;
           more.textContent = "Reading…";
-          F.extract(att._file, { maxPages: att.pages }).then(function (full) {
+          var original=att._file; att.kindBeforeRead=att.kind; att.kind="pending"; updateSendState();
+          F.extract(original, { maxPages: att.pages }).then(function (full) {
             var i = state.attachments.indexOf(att);
-            if (i !== -1) state.attachments[i] = full;
+            if (i !== -1) { full._file=original; state.attachments[i] = full; if(full.text&&full.text.length>PERSIST_TEXT_CHARS&&F.saveFullText)F.saveFullText(full.id,full.text); }
             renderAttachStrip();
             updateSendState();
           }).catch(function () {
-            more.disabled = false;
-            more.textContent = "Could not read the rest of this file";
+            att.kind=att.kindBeforeRead||"text"; renderAttachStrip(); updateSendState();
+            toast("Could not read the rest of this file");
           });
         });
         el.attachStrip.appendChild(more);
@@ -1721,6 +1723,7 @@
         renderAttachStrip();
         updateSendState();
         if (att.note === "pdf-scan") toast(t("pdfScan"));
+        else if (att.truncated) toast("File text is limited; check the page coverage before studying.");
       }).catch(function (err) {
         state.attachments = state.attachments.filter(function (x) { return x !== placeholder; });
         renderAttachStrip();
@@ -2002,6 +2005,7 @@
     if (el.deepBtn) {
       el.deepBtn.addEventListener("click", function () {
         state.ui.deep = !state.ui.deep;
+        saveUI();
         renderDeepBtn();
       });
     }
