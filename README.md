@@ -47,9 +47,21 @@ Some providers give a free daily allowance. When it runs out, the app moves to a
 | `assets/router.js` | Picks the model and walks the fallback chain |
 | `assets/skills.js` | The six skills (editable in the app) |
 | `assets/files.js` | Reads PDF, DOCX and images in the browser |
+| `assets/search.js` | Web search: Wikipedia and DuckDuckGo with no key, Serper with a key |
 | `assets/server.js` | The one seam for server calls (Telegram link). Empty until the server exists |
 | `assets/fonts/` | IBM Plex Sans Arabic, local, nothing fetched |
 | `assets/vendor/` | pdf.js for reading PDFs |
+
+---
+
+## Web search
+
+A question that asks for something outside your files, something current, a price, or anything the Research skill touches gets a web search before the answer is written. The step shows in the reasoning trail as **Searched the web** with the queries it ran.
+
+- It works with no key at all: Wikipedia and DuckDuckGo.
+- A key is optional. Settings has a **Search key** slot for serper.dev, which adds Google results on its free tier. The hint in the slot says so.
+- Every answer that used search ends with a numbered **Sources** block: each line is a real link with the site name. No source, no claim: if the search finds nothing usable, the answer says it could not find a source instead of answering from memory.
+- The **Sources** switch in Settings turns that block off. It is on by default.
 
 ---
 
