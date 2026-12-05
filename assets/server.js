@@ -28,7 +28,7 @@
    // GitHub Pages continues to use the existing legacy Worker; no login claim there.
    if(!global.location||global.location.protocol!=="https:"||/\.github\.io$/i.test(global.location.hostname))return Promise.resolve(null);
    return request("","/api/capabilities","GET",undefined,null,6000).then(function(r){
-     if(r.ok&&r.data.version===1&&typeof r.data.authenticated==="boolean"){var expected=global.document&&global.document.documentElement.getAttribute("data-account-scope");if(expected&&(!r.data.authenticated||r.data.accountScope!==expected)){global.location.replace("/login.html");return null;}caps=r.data;return caps;}
+     if(r.ok&&r.data.version===1&&typeof r.data.authenticated==="boolean"){var expected=global.document&&global.document.documentElement.getAttribute("data-account-scope");if(expected&&(!r.data.authenticated||r.data.accountScope!==expected)){global.location.replace("/login.html");return null;}caps=r.data;global.dispatchEvent(new Event("verity-capabilities"));return caps;}
      return null;
    });
  }
