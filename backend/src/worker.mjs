@@ -2,6 +2,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { acquire, release } from "./limits.mjs";
 import { allUsage, begin, takeStage, finish } from "./launch.mjs";
 import {isOwner,overview,settings,validateSetting,updateSetting,effectiveEnv,adminPage} from "./admin.mjs";
+import {safeURL,browserReady,browsePublic} from "./browser.mjs";
 
 // Same-origin staging backend. No third-party credentials are returned to clients.
 // Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
@@ -264,6 +265,19 @@ async function search(req,env,u){
  const results=(Array.isArray(j.organic)?j.organic:[]).slice(0,8).filter(x=>x&&typeof x.link==="string"&&x.link.startsWith("https://")).map(x=>({title:String(x.title||"").slice(0,200),link:x.link.slice(0,2000),snippet:String(x.snippet||"").slice(0,900),date:String(x.date||"").slice(0,100)}));
  return json({organic:results});
 }
+async function browserRoute(req,env,u){
+ sameOrigin(req,env);requireUser(u);
+ if(!browserReady(env))fail(503,"browser_not_configured");
+ const b=await body(req,2048);
+ if(!safeURL(b.url)||!["read","screenshot"].includes(b.kind))fail(400,"unsupported_url_or_action");
+ const t=now(),lease=random();
+ if(!await acquire(env.DB,"browser-global",t,lease))fail(429,"browser_busy",{retryAt:t+10});
+ try{
+  await reserve(env,"browser-user",u.id,3);
+  await reserve(env,"browser-global","all",12);
+  try{return json(await browsePublic(env,b.url,b.kind));}catch(_){fail(503,"browser_unavailable");}
+ }finally{await release(env.DB,"browser-global",lease).catch(()=>{});}
+}
 async function memoryRoute(req,env,u){
  requireUser(u);
  if(req.method==="GET"){
@@ -333,9 +347,10 @@ async function route(req,env){
  const u=await session(req,env);
  const accountScope=u?await hash("verity-local:"+u.id):null;
  if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:!!(u&&browserReady(env)),guest:false});
  if(p.startsWith("/api/admin/"))return adminRoute(req,env,u,p);
  if(p==="/api/memory")return memoryRoute(req,env,u);
+ if(p==="/api/browse"&&m==="POST")return browserRoute(req,env,u);
  if(p==="/api/usage"||p==="/api/study/start"||p==="/api/model"){env=effectiveEnv(env,await settings(env.DB));if(env.PAUSED==="true"&&p!=="/api/usage")fail(503,"service_paused");}
  if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await allUsage(env.DB,u.id,now(),env));}
  if(p==="/api/study/start"&&m==="POST")return startStudy(req,env,u);
