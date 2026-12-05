@@ -1,0 +1,31 @@
+# Intelligence, study and agent upgrade — staging only
+
+This branch implements a bounded educational assistant, not an autonomous general-purpose computer operator. The production site remains unchanged.
+
+## Intelligence and learning
+- Deep study now uses planning, drafting and a separate skeptical review, with the draft held back. Clinical and exam paths retain their stricter evidence checks. Different providers are preferred for review when available; correctness is not guaranteed.
+- Personal learning is off by default. Users opt in from Memory; the app recognizes a small set of explicit study-style statements and replaces changed preferences. Explicit remembered facts remain editable/deletable. Retrieval ranks at most 300 facts using normalized token overlap and preference priority, returning at most 10. No embedding service, extra LLM call or cross-user training.
+- Personal cloud memory is separately encrypted and scoped to the signed-in account, with explicit save/load/delete and revision checks. Local encrypted workspaces retain preferences; temporary sessions lose unsaved work. Cloud synchronization is manual, not continuous.
+- Do not collect passwords, patient data, or private data from one learner to train answers for others. Pattern checks are not complete sensitive-data detection.
+
+## Study workspace
+- Learning dashboard builds a spaced-repetition queue from generated flashcards and incorrectly answered interactive exams. Four review grades set the next due time. The adaptive planner prioritizes lower-scoring exam topics and splits the user's daily time. It is a heuristic, not a validated adaptive tutoring system.
+- OCR uses a locally hosted Tesseract engine and Arabic/English language data staged from pinned packages. It processes selected batches of up to 12 PDF pages (first 300 pages) or a supported image, with progress and editable/exportable output. The original file stays on the device. OCR may be slow on low-end devices and the first load downloads engine/language assets. OCR quality and actual browser compatibility must be tested.
+- Before staging: install dependencies, inspect the lockfile and audit dependencies. Run `node stage-assets.mjs` to copy the local OCR assets. The OCR page/worker alone has the added WebAssembly CSP permission. No third-party runtime scripts.
+
+## Agent workspace
+- Bounded multi-step research workflow with up to three URLs; each public-page read or screenshot requires explicit user approval. Retrieved text can be copied into a chat draft for synthesis, never treated as executable instructions. Local reminders work while the workspace is open.
+- Cloudflare Browser Run is disabled by default. After verifying the account is Workers Free and Browser Run is within its free allowance, set `FREE_BROWSER_CONFIRMED=true`, `CF_BROWSER_ACCOUNT_ID`, and a narrowly scoped `CF_BROWSER_TOKEN` secret. The server allows HTTPS on specific educational/medical hosts, no credentials/query strings, no JavaScript or arbitrary browser actions, and limits reads/screenshots to 3/account and 12/site per day. Test the actual Cloudflare API and request filtering; no arbitrary website login, form submissions, clicking, device or OS control.
+- Telegram reminders are disabled by default. Create a bot via BotFather, configure `TELEGRAM_BOT_NAME`, secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET`, and set `FREE_TELEGRAM_CONFIRMED=true` only after free-plan verification. Register webhook at `<APP_ORIGIN>/telegram/webhook` with the matching secret_token using Telegram's official Bot API from the owner's machine. Use the website's one-time link, not phone numbers. Verify delivery using a non-sensitive reminder. Five-minute scheduled checks deliver at most 10 pending reminders per invocation; delivery is best effort, no guaranteed exactly-once delivery. No AI chat through Telegram yet. Only user-approved reminder titles go to Telegram.
+- All external features still require live deployment/credentials. Do not expose bot tokens or browser tokens in GitHub.
+
+## Private owner console
+- Set secret `ADMIN_USER_ID` to the exact immutable account ID of the verified owner, e.g. `firebase:<UID from Firebase Authentication>`. Do NOT set a public email or assume a UID. If Google-only authentication is used, the corresponding verified `google:<sub>` ID is required.
+- Open `<APP_ORIGIN>/admin` after signing in. The Worker serves this HTML only to the owner and every admin API checks the same authorization. No public workspace navigation link. Source code may be public; admin access is not. Test a second non-owner account gets 404.
+- Shows aggregate accounts, live sessions (not true concurrent visitors), provider attempts, feedback categories, active model slots and blocked accounts. Change launch quotas, lower global limits, pause service, disable configured providers and block/unblock exact account IDs. Cannot raise hard configured free ceilings or add paid providers. No conversation contents or keys in the owner console.
+
+## Verification and pending gates
+- In this coding session: 20 JS/module syntax checks and 47 existing clinical/exam/visual mock checks passed; 22 new deterministic checks passed. The isolated test runtime lacked a native URL API, so the browser URL test must be run in Node/Worker; `backend/tests/workspace.test.mjs` includes the native test.
+- Run `npm test` in backend using Node 22+ after dependencies are installed. Run browser smoke tests, owner/non-owner integration, account memory encryption/restore, actual OCR English/Arabic samples, browser API timeouts and destination filtering, Telegram webhook pairing and scheduled delivery. No live D1/Cloudflare/Firebase/API or real mobile tests were performed here.
+- The planned 500-question medical accuracy benchmark has not been performed; collect a clinically reviewed, licensed test set and measure supported answers, unsupported citations, unsafe errors, abstentions, p50/p95 latency and provider cost before public rollout. No fabricated benchmark score.
+- Apply schema to a fresh staging database, never the existing production database; verify free-only billing and secrets. Keep production unchanged until acceptance gates pass. No claim of rocket-fast real responses or absolute security: external model and browser latency are not controllable by the frontend.
