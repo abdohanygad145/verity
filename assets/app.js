@@ -2067,7 +2067,7 @@
       if(!Array.isArray(w.chats)||!Array.isArray(w.memory)||!w.chats.every(function(c){return c&&typeof c.id==="string"&&/^[A-Za-z0-9_-]+$/.test(c.id)&&Array.isArray(c.messages)&&c.messages.every(function(m){return m&&typeof m.id==="string"&&/^[A-Za-z0-9_-]+$/.test(m.id)&&["user","assistant"].includes(m.role)&&typeof m.content==="string"&&Array.isArray(m.attachments||[]);});}))return say("Cloud copy has an unsupported format.");
       if(!confirm("Replace this browser's chats and memory with the cloud copy? Original attachments cannot be restored from this copy."))return;
       if(!writeJSON(LS_CHATS,w.chats))return say("Local storage is full. Nothing restored.");
-      state.chats=w.chats;state.memory=w.memory.filter(function(f){return f&&typeof f.text==="string";}).map(function(f){return {id:uid(),text:f.text.slice(0,400),ts:Number(f.ts)||Date.now()};});
+      state.chats=w.chats;state.memory=w.memory.filter(function(f){return f&&typeof f.text==="string";}).map(function(f){return {id:typeof f.id==="string"?f.id:uid(),text:f.text.slice(0,400),ts:Number(f.ts)||Date.now(),kind:f.kind,slot:f.slot};});
       saveMemory();state.activeId=state.chats[0]?state.chats[0].id:null;renderChatList();renderMessages();renderMemory();say("Cloud copy restored. Full attachments may need reuploading.");
     });
     click("cloudLogout",async function(){
@@ -2575,7 +2575,7 @@
     el.html.setAttribute("data-theme", state.ui.theme);
     bind();
     bindLearning();
-    if(window.VerityStorage&&window.VerityStorage.hosted){document.querySelectorAll('a[href="dashboard.html"],a[href="ocr.html"]').forEach(function(link){link.addEventListener("click",async function(e){e.preventDefault();if(state.streaming)return toast("Finish the current answer first.");if(window.VerityStorage.temporary())return toast("Use an encrypted workspace to retain dashboard history across pages.");flushChats();if(await window.VerityStorage.flush())location.href=link.getAttribute("href");});});}
+    if(window.VerityStorage&&window.VerityStorage.hosted){document.querySelectorAll('a[href="dashboard.html"],a[href="ocr.html"]').forEach(function(link){link.addEventListener("click",async function(e){e.preventDefault();if(state.streaming)return toast("Finish the current answer first.");if(window.VerityStorage.temporary()&&!confirm("This temporary session will lose unsaved history if you leave. Continue?"))return;flushChats();if(await window.VerityStorage.flush())location.href=link.getAttribute("href");});});}
     Promise.all(hydrationJobs).finally(function(){hydrating=false;updateSendState();});
     if("serviceWorker" in navigator && location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(function(){});
     var practice=new URLSearchParams(location.search).get("practice");
