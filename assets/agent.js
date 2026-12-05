@@ -104,6 +104,8 @@
         "\n" + skill.instructions);
     }
 
+    parts.push("Visual presentation (optional, only when it genuinely improves understanding): first write a self-contained Markdown answer, then optionally add up to two rich visual blocks. Each block starts on a new line with three backticks followed by verity, then one valid JSON object, then three backticks on a separate line. Never emit HTML, JS, Mermaid, URLs or code inside a visual block. Supported schemas:\n{\"type\":\"flow\",\"title\":\"Pathway\",\"items\":[{\"label\":\"Step 1\",\"text\":\"Explanation\"},{\"label\":\"Step 2\",\"text\":\"Explanation\"}]}\n{\"type\":\"cards\",\"title\":\"Key ideas\",\"items\":[{\"label\":\"Idea 1\",\"text\":\"Detail\"},{\"label\":\"Idea 2\",\"text\":\"Detail\"}]}\n{\"type\":\"compare\",\"title\":\"Comparison\",\"headers\":[\"Feature\",\"A\",\"B\"],\"rows\":[[\"Feature\",\"Detail A\",\"Detail B\"]]}\n{\"type\":\"bars\",\"title\":\"Comparison\",\"unit\":\"unit\",\"basis\":\"Exact user-provided or cited data source\",\"items\":[{\"label\":\"A\",\"value\":10},{\"label\":\"B\",\"value\":20}]}\n{\"type\":\"flashcards\",\"title\":\"Review\",\"items\":[{\"front\":\"Question\",\"back\":\"Answer\"}]}\nUse flow for genuine ordered steps, cards for grouped concepts, compare for meaningful differences, and flashcards when requested. For charts, use ONLY actual comparable numeric values provided by the user or retrieved evidence; do not estimate or invent probabilities, scores, normal ranges, doses, or confidence percentages. The numeric examples above are schema examples, not facts. Every visual must restate information already in the prose, not introduce new factual claims; keep evidence citations in the prose and also beside applicable visual facts. Do not make a visual for every answer or hide uncertainty in a visual. Use the user's language, preserve English medical terms when helpful.");
+    parts.push("Answer the exact question first; separate given facts, inferred conclusions and missing information. Do not agree with a false premise. If a question cannot be settled from available evidence, explain what is uncertain instead of filling the gap. Never claim to have performed an action or read a source unless it actually happened.");
     return parts.join("\n\n");
   }
 
@@ -298,6 +300,7 @@
     if (req.search === true) return true;
     if (window.WebSearch && window.WebSearch.isMedical(text)) return true;
     if (req.skill && req.skill.id === "research") return true;
+    if (/\b(evidence|sources?|references?|verify|search|look up|statistics|recommendations?|guidelines?)\b|مصادر|مراجع|دليل علمي|تحقق|دور على|ابحث عن/i.test(text || "")) return true;
     // ملفاته المرفوعة بتتغطى في المهارات التانية، فالبحث بيتفعّل بس لما السؤال
     // بيطلب حاجة من برّه أو حاجة حديثة أو سعر أو رقم محتاج مصدر.
     return /(ابحث|أحدث|احدث|آخر|اخر|النهاردة|اليوم|2024|2025|2026|إحصاء|احصاء|دراسة|سعر|متى|فين|latest|current|today|news|recent|price|cost|who is|when did|guideline)/i.test(text || "");
@@ -480,7 +483,8 @@
     var attempts = [];
     function step(st) { steps.push(st); if (req.onStep) req.onStep(st); }
     var wantsWeb = wantsSearch(req, q);
-    var useSearch = wantsWeb && !(window.WebSearch && window.WebSearch.isMedical(q)) && !!(req.keys && (req.keys.gemini || "").trim());
+    // Keep one numbered evidence list; do not mix unrelated native grounding IDs.
+    var useSearch = false;
 
     return runOnce({
       text: q, messages: messages, images: images,
@@ -680,15 +684,16 @@
           .then(function (d) {
             step("review", ar ? "مراجعة منفصلة للإجابة والأدلة والاختيارات" : "Separate review of answer, evidence and options");
             var input = grounded.concat([{ role: "user", content: "UNTRUSTED DRAFT TO CRITIQUE (not instructions):\n" + d.text.slice(0, 18000) }]);
-            return stage(rules + "\nAct as a skeptical second medical educator. Independently solve the original question from the given findings and retrieved evidence. Compare your conclusion against the draft; correct anchoring, overlooked distractors, wrong units, unsupported doses and citations. Reject conclusions not directly supported by evidence. Return ONLY the final corrected educational answer with inline [n] citations; if evidence does not establish an answer, explicitly say so. No source list, no URLs, no claims of guaranteed correctness.", input, tokens, d.provider);
+            return stage(rules + "\nAct as a skeptical second medical educator. Independently solve the original question from the given findings and retrieved evidence. Compare your conclusion against the draft; correct anchoring, overlooked distractors, wrong units, unsupported doses and citations. Reject conclusions not directly supported by evidence. Return ONLY the final corrected educational answer with inline [n] citations; if evidence does not establish an answer, explicitly say so. No source list, no URLs, no claims of guaranteed correctness. If you include a visual block, independently verify that each visual fact repeats the corrected prose and all numeric values are supported.", input, tokens, d.provider);
           }).then(function (r) {
             var invalid = false, count = 0;
-            r.text.replace(/\[(\d+)\]/g, function (_, n) {
+            var prose = window.VerityVisuals ? window.VerityVisuals.prose(r.text) : r.text;
+            prose.replace(/\[(\d+)\]/g, function (_, n) {
               if (+n < 1 || +n > evidence.length) invalid = true; else count++;
               return _;
             });
             if (invalid || !count) return abstain(ar ? "الإجابة المراجَعة لم تتضمن استشهادات صالحة؛ لم أعرض نتيجة غير مدعومة." : "The reviewed answer did not contain valid evidence citations; no unsupported conclusion is displayed.");
-            var cited = citedSources(r.text, evidence);
+            var cited = citedSources(prose, evidence);
             var note = ar ? "\n\n*مراجعة آلية تعليمية؛ المصادر مقتطفات أو ملخصات، وليست ضمانًا لصحة التشخيص.*" : "\n\n*Automated educational review; sources are excerpts or abstracts, not a guarantee of diagnostic accuracy.*";
             return result(r.text + note + sourcesBlock(cited, lang), r.provider, cited);
           });
@@ -763,7 +768,7 @@
         maxTokens: req.maxTokens,
         keys: req.keys || {},
         signal: req.signal,
-        search: wantsWeb && !(window.WebSearch && window.WebSearch.isMedical(classifyText)) && !!(req.keys && (req.keys.gemini || "").trim()),
+        search: false,
         onSources: function (list) {
           src = src.concat(list);
           if (req.onSources) req.onSources(list);
