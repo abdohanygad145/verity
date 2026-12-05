@@ -361,7 +361,7 @@
 
   function webSources(results) {
     return (results || []).map(function (r) {
-      return { title: r.title, url: r.url, site: r.site };
+      return { title: r.title, url: r.url, site: r.site, evidenceType: r.evidenceType };
     });
   }
 
@@ -373,7 +373,8 @@
     if (!hasModelKey) return Promise.resolve({ results: [], queries: [], attempted: false });
     var queries = window.WebSearch.buildQueries(question);
     if (!queries.length) return Promise.resolve({ results: [], queries: [], attempted: false });
-    return window.WebSearch.run({ queries: queries, keys: req.keys, question: question })
+    var medical = window.WebSearch.isMedical(question) && window.WebSearch.runClinical;
+    return (medical ? window.WebSearch.runClinical({ queries: queries, keys: req.keys }) : window.WebSearch.run({ queries: queries, keys: req.keys, question: question }))
       .then(function (r) {
         return { results: r.results || [], queries: r.queries || queries, attempted: true };
       })
@@ -394,7 +395,7 @@
     while ((m = re.exec(t))) cited[parseInt(m[1], 10)] = 1;
     var out = [];
     (sources || []).forEach(function (s, i) {
-      if (s && cited[i + 1]) out.push({ n: i + 1, title: s.title, url: s.url, site: s.site });
+      if (s && cited[i + 1]) out.push({ n: i + 1, title: s.title, url: s.url, site: s.site, evidenceType: s.evidenceType });
     });
     return out;
   }
@@ -408,7 +409,7 @@
       var url = s.url || s.uri;
       if (!url || seen[url]) return;
       seen[url] = 1;
-      var site = s.site || "";
+      var site = (s.site || "") + (s.evidenceType ? " · " + (lang === "ar" ? (s.evidenceType === "abstract" ? "ملخص بحث" : "مقتطف بحث") : s.evidenceType) : "");
       var title = String(s.title || "").replace(/[\[\]]/g, "").trim();
       var label = title && site ? title + " — " + site : (title || site || url);
       lines.push(s.n + ". [" + label + "](" + url + ")");
@@ -479,7 +480,7 @@
     var attempts = [];
     function step(st) { steps.push(st); if (req.onStep) req.onStep(st); }
     var wantsWeb = wantsSearch(req, q);
-    var useSearch = wantsWeb && !!(req.keys && (req.keys.gemini || "").trim());
+    var useSearch = wantsWeb && !(window.WebSearch && window.WebSearch.isMedical(q)) && !!(req.keys && (req.keys.gemini || "").trim());
 
     return runOnce({
       text: q, messages: messages, images: images,
@@ -762,7 +763,7 @@
         maxTokens: req.maxTokens,
         keys: req.keys || {},
         signal: req.signal,
-        search: wantsWeb && !!(req.keys && (req.keys.gemini || "").trim()),
+        search: wantsWeb && !(window.WebSearch && window.WebSearch.isMedical(classifyText)) && !!(req.keys && (req.keys.gemini || "").trim()),
         onSources: function (list) {
           src = src.concat(list);
           if (req.onSources) req.onSources(list);
