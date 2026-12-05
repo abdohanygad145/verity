@@ -27,13 +27,14 @@ async function hash(s){return b64url(new Uint8Array(await crypto.subtle.digest("
 function bounded(raw,fallback,min,max){const n=Number(raw);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;}
 function cookie(req,name){return (req.headers.get("Cookie")||"").split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1)||"";}
 function cookieValue(name,value,maxAge){return name+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age="+maxAge;}
-function protect(response,api=true,ocr=false,local=false){
+function protect(response,api=true,ocr=false,local=false,hybrid=false){
  const h=new Headers(response.headers);
  h.set("X-Content-Type-Options","nosniff");h.set("X-Frame-Options","DENY");
  h.set("Referrer-Policy","no-referrer");h.set("Cross-Origin-Opener-Policy","same-origin");
  h.set("Permissions-Policy","camera=(), microphone=(), geolocation=(), payment=()");
  h.set("Strict-Transport-Security","max-age=31536000");const localCSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co https://raw.githubusercontent.com https://github.com https://*.githubusercontent.com https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://eutils.ncbi.nlm.nih.gov; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
- h.set("Content-Security-Policy",local?localCSP:ocr?CSP.replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"):CSP);
+ const hybridCSP=CSP.replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'").replace("connect-src 'self'","connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co https://raw.githubusercontent.com https://github.com https://*.githubusercontent.com");
+ h.set("Content-Security-Policy",local?localCSP:hybrid?hybridCSP:ocr?CSP.replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"):CSP);
  if(api)h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
 }
 function json(data,status=200,extra={}){return protect(new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8",...extra}}));}
@@ -432,10 +433,11 @@ async function route(req,env){
    const ocr=p==="/ocr"||p==="/ocr/"||p==="/ocr.html"||p.startsWith("/assets/ocr/vendor/");
    const local=p==="/local"||p==="/local/"||p==="/local.html"||p.startsWith("/assets/local/");
    if(local&&env.LOCAL_AI_ENABLED!=="true")fail(404,"not_found");
+   const hybrid=env.LOCAL_AI_ENABLED==="true"&&!!identity&&(p==="/"||p==="/index.html"||p==="/index");
    const asset=await env.ASSETS.fetch(req);
    if(identity&&/text\/html/i.test(asset.headers.get("Content-Type")||"")){
      const scope=await hash("verity-local:"+identity.id);
-     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true,ocr,local);
+     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true,ocr,local,hybrid);
    }
    return protect(asset,false,ocr,local);
  }
