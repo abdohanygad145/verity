@@ -19,3 +19,12 @@ CREATE INDEX IF NOT EXISTS quota_expiry ON quota(expires);
 CREATE TABLE IF NOT EXISTS feedback (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, category TEXT NOT NULL, created INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_usage (
+ user_id TEXT PRIMARY KEY, short_used INTEGER NOT NULL, short_reset INTEGER NOT NULL,
+ week_used INTEGER NOT NULL, week_reset INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_leases (
+ user_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lease_expiry ON model_leases(expires);
