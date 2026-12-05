@@ -816,6 +816,7 @@
      الحالة (شريط علوي محايد، مفيش أسماء موديلات)
      ============================================================ */
   function updateStatus(kind) {
+    if(kind==="empty"&&document.documentElement.hasAttribute("data-account-scope")){el.statusText.textContent=window.VerityHybrid?.ready?.()?(state.ui.lang==="ar"?"المحرك المحلي جاهز":"Local engine ready"):(state.ui.lang==="ar"?"الخدمة غير متاحة مؤقتًا":"Service temporarily unavailable");el.statusDot.dataset.state=window.VerityHybrid?.ready?.()?"ready":"empty";return;}
     var map = { ready: "statusReady", thinking: "statusThinking", empty: "statusEmpty" };
     el.statusText.textContent = t(map[kind] || "statusReady");
     el.statusDot.dataset.state = kind;
@@ -1444,7 +1445,7 @@
     var noKey = !hasAnyKey();
     var guest = applyGuestState();
     if (el.input) el.input.placeholder = !document.documentElement.hasAttribute("data-account-scope") && noKey && !(window.Server && Server.configured()) ? (state.ui.lang === "ar" ? "أضف مفتاح API للبدء" : "Add an API key to start") : t("placeholder");
-    if (el.form) el.form.classList.toggle("is-nokey", noKey && !(window.Server && Server.configured && Server.configured()));
+    if (el.form) el.form.classList.toggle("is-nokey", !document.documentElement.hasAttribute("data-account-scope") && noKey && !(window.Server && Server.configured && Server.configured()));
     if(el.hint&&document.documentElement.hasAttribute("data-account-scope"))el.hint.textContent=state.ui.lang==="ar"?"Auto يختار المحرك المناسب؛ Deep think يستخدم السحابة.":"Auto selects the appropriate engine; Deep think uses cloud models.";
     else if (el.hint && guest) el.hint.textContent = window.Server && Server.configured() ? "Guest mode: limited answers, no files. Sign in when available or add a personal key." : "Sign in when available or add a personal model key in Settings.";
     else if (el.hint && cloudModelAvailable()) el.hint.textContent = "Signed-in model access · server quotas apply · avoid identifiable patient data.";
@@ -1601,7 +1602,7 @@
       if (res && res.attempts) assistantMsg.attempts = res.attempts;
       if (res && res.reasoning) assistantMsg.reasoning = res.reasoning;
       if (res && res.deep === false && assistantMsg.reasoning && !assistantMsg.reasoning.plan) {
-        assistantMsg.reasoning.calls = 1;
+        assistantMsg.reasoning.calls = typeof res.calls==="number"?res.calls:1;
         assistantMsg.reasoning.ms = Date.now() - startedAt;
       }
       if (assistantMsg.reasoning) assistantMsg.reasoning.live = false;
@@ -2030,7 +2031,7 @@
     if(Server.probe)Server.probe().then(function(){paint();if(Server.getUsage)Server.getUsage();});
     document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&document.documentElement.hasAttribute("data-account-scope")&&Server.probe)Server.probe().then(paint);});
     window.addEventListener('verity-usage',function(){updateBudget();updateSendState();});
-    window.addEventListener('verity-local-state',updateSendState);
+    window.addEventListener('verity-local-state',function(){updateSendState();if(!state.streaming)updateStatus(hasAnyKey()?"ready":"empty");});
     var lastBlocked=false;setInterval(function(){var blocked=!!quotaBlock();if(lastBlocked&&!blocked&&Server.getUsage)Server.getUsage();lastBlocked=blocked;paintUsage();updateSendState();},15000);
   }
 
