@@ -7,7 +7,8 @@ const groups={
  general:["britannica.com","nasa.gov","noaa.gov","nist.gov","worldbank.org","un.org","unesco.org","oecd.org","census.gov","ourworldindata.org","loc.gov","archives.gov","nationalarchives.gov.uk","en.wikipedia.org","ar.wikipedia.org"]
 };
 const codePattern=/\b(?:python|javascript|typescript|html|css|react|node\.?js|sql|sqlite|postgresql|api|github|git|docker|linux|rust|flutter|django|fastapi|java|webgpu|programming|function|code|syntax|algorithm|npm|array|async|fetch|promise|webhook|regex|debug)\b|برمج|كود|جافاسكريبت|بايثون|خوارزمي|دالة|مصفوفة/i;
-function topic(q,medical){return medical?"medical":codePattern.test(q)?"code":"general";}
+const biomedical=/\b(?:anatomy|physiology|histology|biochemistry|pathology|pharmacology|microbiology|parasitology|embryology|immunology|glycolysis|gluconeogenesis|glycogen|mitochondri\w+|nephron|hepat\w+|cardiac|neurons?|neurotransmitters?|hormones?|hemoglobin|erythrocytes?|leukocytes?|inflammation|insulin|glucagon|epithelium|enzymes?|antibodies|antigens?|oste\w+|blood|human cells?|cell cycle|apoptosis|krebs cycle)\b|تشريح|فسيولوج|هستولوج|باثولوج|فارما|ميكروبيولوج|طفيليات|مناعة|هرمون|كبد|كلية|عضلة|خلايا الدم|التهاب|ايض|أيض|جلوكوز/i;
+function topic(q,medical){return medical||biomedical.test(q)?"medical":codePattern.test(q)?"code":"general";}
 function host(url){try{const u=new URL(url);return u.protocol==="https:"&&!u.username&&!u.password?u.hostname.toLowerCase():"";}catch(_){return "";}}
 function allowed(url,kind){const h=host(url);return !!h&&(groups[kind]||[]).some(s=>h===s||h.endsWith("."+s));}
 function priority(url,kind){const h=host(url);if(!allowed(url,kind))return -1;if(h.endsWith("wikipedia.org"))return 1;if(kind==="medical"&&h.includes("pubmed."))return 3;return 4;}
