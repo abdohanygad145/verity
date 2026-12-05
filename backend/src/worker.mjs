@@ -3,6 +3,7 @@ import { acquire, release } from "./limits.mjs";
 import { allUsage, begin, takeStage, finish } from "./launch.mjs";
 import {isOwner,overview,settings,validateSetting,updateSetting,effectiveEnv,adminPage} from "./admin.mjs";
 import {safeURL,browserReady,browsePublic} from "./browser.mjs";
+import {telegramReady,validReminder,sendTelegram,secretEqual,deliverReminders} from "./telegram.mjs";
 
 // Same-origin staging backend. No third-party credentials are returned to clients.
 // Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
@@ -265,6 +266,64 @@ async function search(req,env,u){
  const results=(Array.isArray(j.organic)?j.organic:[]).slice(0,8).filter(x=>x&&typeof x.link==="string"&&x.link.startsWith("https://")).map(x=>({title:String(x.title||"").slice(0,200),link:x.link.slice(0,2000),snippet:String(x.snippet||"").slice(0,900),date:String(x.date||"").slice(0,100)}));
  return json({organic:results});
 }
+async function telegramRoute(req,env,u,p){
+ requireUser(u);
+ if(!telegramReady(env))fail(503,"telegram_unavailable");
+ if(p==="/api/telegram/status"&&req.method==="GET")return json({linked:!!await env.DB.prepare("SELECT 1 AS ok FROM telegram_links WHERE user_id=?").bind(u.id).first()});
+ if(p==="/api/reminders"&&req.method==="GET"){
+  const r=await env.DB.prepare("SELECT id,due,status,key_version,iv,ciphertext FROM study_reminders WHERE user_id=? ORDER BY due LIMIT 50").bind(u.id).all(),items=[];
+  for(const row of r.results||[]){const d=await openWorkspace(env,"reminder:"+row.id,{...row,revision:1});items.push({id:row.id,title:d.title,due:row.due,status:row.status});}
+  return json({items});
+ }
+ sameOrigin(req,env);
+ if(p==="/api/telegram/link"&&req.method==="POST"){
+  await reserve(env,"telegram-link",u.id,3);
+  if(await env.DB.prepare("SELECT 1 AS ok FROM telegram_links WHERE user_id=?").bind(u.id).first())fail(409,"already_linked");
+  const token=random();
+  await env.DB.batch([env.DB.prepare("DELETE FROM telegram_codes WHERE user_id=?").bind(u.id),env.DB.prepare("INSERT INTO telegram_codes(token_hash,user_id,expires) VALUES(?,?,?)").bind(await hash(token),u.id,now()+600)]);
+  return json({url:"https://t.me/"+env.TELEGRAM_BOT_NAME+"?start="+token,expires:now()+600});
+ }
+ if(p==="/api/telegram/link"&&req.method==="DELETE"){
+  await env.DB.batch([env.DB.prepare("DELETE FROM telegram_codes WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM telegram_links WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM study_reminders WHERE user_id=? AND status='pending'").bind(u.id)]);
+  return json({ok:true});
+ }
+ if(p==="/api/reminders"&&req.method==="POST"){
+  const b=await body(req,1024),t=now();
+  if(!validReminder(b.title,b.due,t))fail(400,"bad_reminder");
+  if(!await env.DB.prepare("SELECT 1 AS ok FROM telegram_links WHERE user_id=?").bind(u.id).first())fail(409,"telegram_not_linked");
+  await reserve(env,"reminder-create",u.id,10);
+  const id=random(),z=await seal(env,"reminder:"+id,1,{title:b.title.trim()});
+  const r=await env.DB.prepare("INSERT INTO study_reminders(id,user_id,due,key_version,iv,ciphertext,status,created) SELECT ?,?,?,?,?,?,'pending',? WHERE (SELECT COUNT(*) FROM study_reminders WHERE user_id=? AND status='pending')<10 RETURNING id").bind(id,u.id,b.due,z.version,z.iv,z.ciphertext,t,u.id).first();
+  if(!r)fail(429,"reminder_limit");return json({ok:true,id});
+ }
+ if(p==="/api/reminders"&&req.method==="DELETE"){
+  const b=await body(req,512);if(typeof b.id!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.id))fail(400,"bad_reminder");
+  await env.DB.prepare("DELETE FROM study_reminders WHERE id=? AND user_id=? AND status!='claimed'").bind(b.id,u.id).run();return json({ok:true});
+ }
+ fail(404,"not_found");
+}
+async function telegramWebhook(req,env){
+ if(!telegramReady(env)||req.method!=="POST"||!secretEqual(req.headers.get("X-Telegram-Bot-Api-Secret-Token"),env.TELEGRAM_WEBHOOK_SECRET))fail(404,"not_found");
+ const b=await body(req,32768),m=b.message;
+ if(!m||m.chat?.type!=="private"||!Number.isSafeInteger(m.chat.id)||typeof m.text!=="string")return json({ok:true});
+ const chatId=String(m.chat.id),chatHash=await hash("telegram:"+env.QUOTA_SECRET+":"+chatId);
+ const command=/^\/start ([A-Za-z0-9_-]{43})$/.exec(m.text.trim());
+ if(command){
+  const code=await env.DB.prepare("DELETE FROM telegram_codes WHERE token_hash=? AND expires>? RETURNING user_id").bind(await hash(command[1]),now()).first();
+  if(code&&!await env.DB.prepare("SELECT 1 AS ok FROM blocked_users WHERE user_id=?").bind(code.user_id).first()){
+   const z=await seal(env,"telegram:"+code.user_id,1,{chatId});
+   const inserted=await env.DB.prepare("INSERT INTO telegram_links(user_id,chat_hash,key_version,iv,ciphertext,created) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING user_id").bind(code.user_id,chatHash,z.version,z.iv,z.ciphertext,now()).first();
+   await sendTelegram(env,chatId,inserted?"Verity linked. Schedule reminders in your signed-in workspace.":"Link could not be created. Unlink the existing account first.").catch(()=>false);
+  }else await sendTelegram(env,chatId,"Invalid or expired Verity link. Generate a new link in the website.").catch(()=>false);
+ }else if(m.text.trim()==="/unlink"){
+  const existing=await env.DB.prepare("SELECT user_id FROM telegram_links WHERE chat_hash=?").bind(chatHash).first();
+  if(existing)await env.DB.batch([env.DB.prepare("DELETE FROM telegram_links WHERE user_id=?").bind(existing.user_id),env.DB.prepare("DELETE FROM study_reminders WHERE user_id=? AND status='pending'").bind(existing.user_id)]);
+  await sendTelegram(env,chatId,"Verity reminders disconnected.").catch(()=>false);
+ }else if(m.text.trim()==="/start"||m.text.trim()==="/help"){
+  await sendTelegram(env,chatId,"Link from Verity's website to receive study reminders. /unlink disconnects. AI chat via Telegram is not enabled.").catch(()=>false);
+ }
+ return json({ok:true});
+}
 async function browserRoute(req,env,u){
  sameOrigin(req,env);requireUser(u);
  if(!browserReady(env))fail(503,"browser_not_configured");
@@ -322,6 +381,7 @@ async function adminRoute(req,env,u,p){
 async function route(req,env){
  const url=new URL(req.url),p=url.pathname,m=req.method;
  if(!env.APP_ORIGIN||url.origin!==env.APP_ORIGIN)fail(403,"wrong_origin");
+ if(p==="/telegram/webhook")return telegramWebhook(req,env);
  if(p==="/auth/login"&&m==="GET")return login(req,env);
  if(p==="/auth/callback"&&m==="GET")return callback(req,env,url);
  if(!p.startsWith("/api/")){
@@ -347,16 +407,17 @@ async function route(req,env){
  const u=await session(req,env);
  const accountScope=u?await hash("verity-local:"+u.id):null;
  if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:!!(u&&browserReady(env)),guest:false});
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:!!(u&&telegramReady(env)),browse:!!(u&&browserReady(env)),guest:false});
  if(p.startsWith("/api/admin/"))return adminRoute(req,env,u,p);
  if(p==="/api/memory")return memoryRoute(req,env,u);
+ if(p.startsWith("/api/telegram/")||p==="/api/reminders")return telegramRoute(req,env,u,p);
  if(p==="/api/browse"&&m==="POST")return browserRoute(req,env,u);
  if(p==="/api/usage"||p==="/api/study/start"||p==="/api/model"){env=effectiveEnv(env,await settings(env.DB));if(env.PAUSED==="true"&&p!=="/api/usage")fail(503,"service_paused");}
  if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await allUsage(env.DB,u.id,now(),env));}
  if(p==="/api/study/start"&&m==="POST")return startStudy(req,env,u);
  if(p==="/api/study/finish"&&m==="POST")return finishStudy(req,env,u);
  if(p==="/api/logout"&&m==="POST"){sameOrigin(req,env);if(u)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(u.token_hash).run();return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
- if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM personal_memory WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
+ if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM telegram_codes WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM telegram_links WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM study_reminders WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM personal_memory WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/workspace")return workspace(req,env,u);
  if(p==="/api/model"&&m==="POST")return model(req,env,u);
  if(p==="/api/chat"&&m==="POST")fail(410,"use_study_operation");
@@ -367,5 +428,5 @@ async function route(req,env){
 export { modelPayload, seal, openWorkspace, reserve, sameOrigin, body };
 export default {
  async fetch(req,env){try{return await route(req,env);}catch(e){const status=Number.isInteger(e.status)&&e.status>=400&&e.status<=599?e.status:500;return json({error:status===500?"internal_error":e.message,...(status!==500&&e.details?e.details:{})},status,e.details?.retryAt?{"Retry-After":String(Math.max(1,e.details.retryAt-now()))}:{});}},
- async scheduled(_event,env,ctx){const cutoff=now();ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff),env.DB.prepare("DELETE FROM study_operations WHERE expires<=?").bind(cutoff)]));}
+ async scheduled(event,env,ctx){const cutoff=now();if(event.cron==="*/5 * * * *"){ctx.waitUntil(deliverReminders(env,cutoff,openWorkspace));return;}ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff),env.DB.prepare("DELETE FROM study_operations WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM telegram_codes WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM study_reminders WHERE created<=? AND status!='pending'").bind(cutoff-90*86400)]));}
 };
