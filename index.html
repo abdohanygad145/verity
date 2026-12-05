@@ -177,7 +177,7 @@
     </div>
 
     <div class="modal__body">
-      <section class="field">
+      <section class="field legacy-api-settings">
         <div class="field__label" data-i18n="keysTitle">Keys</div>
         <p class="field__help">Optional. Verity answers without a key through the server. A personal key raises your limits and turns on Deep think and files.</p>
         <div class="paste-key">
@@ -201,7 +201,7 @@
         <p class="field__help" id="callsNote">Calls used today from this browser: 0.</p>
       </section>
 
-      <section class="field">
+      <section class="field legacy-api-settings">
         <div class="field__label">Search</div>
         <p class="field__help">Web search runs with no key at all: Wikipedia and DuckDuckGo, plus PubMed for medical questions. A key is optional and only adds Google results.</p>
         <div class="key-slot">
@@ -254,7 +254,7 @@
 <p>Cloud backup is explicit. Local chats remain on this browser and may be visible to other device users. Only sync your own study data. Attachments are text previews, not original files. Never sync identifiable patient information.</p>
 <div class="vault-actions"><button type="button" class="btn btn--ghost" id="cloudSave">Save cloud copy</button><button type="button" class="btn btn--ghost" id="cloudLoad">Restore cloud copy</button><button type="button" class="btn btn--ghost" id="cloudLogout">Sign out</button><button type="button" class="btn btn--ghost" id="cloudDelete">Delete cloud account</button></div><p id="cloudStatus" role="status"></p>
 </section>
-<section class="privacy-note" aria-label="Encrypted key vault">
+<section class="privacy-note legacy-api-settings" aria-label="Encrypted key vault">
 <strong>Encrypted key vault</strong><p>Keys are session-only by default. Save them encrypted with a unique passphrase of at least 12 characters. Unlock on each visit. Saving Settings does not update the encrypted vault; use Encrypt &amp; save keys after changes. This protects stored keys, not an unlocked browser.</p>
 <label for="vaultPass">Vault passphrase</label><input id="vaultPass" class="input" type="password" autocomplete="off" minlength="12" maxlength="1024" />
 <div class="vault-actions"><button type="button" class="btn btn--ghost" id="vaultSave">Encrypt &amp; save keys</button><button type="button" class="btn btn--ghost" id="vaultUnlock">Unlock saved keys</button><button type="button" class="btn btn--ghost" id="vaultForget">Forget saved keys</button></div><p id="vaultStatus" role="status"></p></section>
@@ -265,7 +265,7 @@
 
       <p class="modal__status" id="settingsStatus" role="status"></p>
       <div class="modal__actions">
-        <button class="btn btn--ghost" id="testBtn" type="button" data-i18n="test">Test keys</button>
+        <button class="btn btn--ghost legacy-api-settings" id="testBtn" type="button" data-i18n="test">Test keys</button>
         <button class="btn btn--primary" id="saveBtn" type="button" data-i18n="save">Save</button>
       </div>
     </div>
