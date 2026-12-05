@@ -48,6 +48,7 @@ move("skillBtn",modePanel);move("deepBtn",modePanel);top.insertBefore(brand,top.
 const plus=btn("classicPlus","icon-btn classic-plus");plus.append(icon("M12 5v14M5 12h14"));accessible(plus,"Add files and tools","إضافة ملفات وأدوات");
 const plusPanel=make("div","classic-menu classic-plus-menu");plusPanel.id="classicPlusMenu";
 const attach=move("attachBtn",plusPanel),image=move("imageBtn",plusPanel);label(attach,"Attach file","إرفاق ملف");label(image,"Attach image","إرفاق صورة");
+const imageTool=btn("createImageBtn","tool-btn");imageTool.hidden=true;imageTool.textContent="Create image";plusPanel.append(imageTool);
 move("tools",plusPanel);wrap.append(plusPanel);form.append(plus);menu(plus,plusPanel);
 const disclaimer=make("p","classic-disclaimer");wrap.append(disclaimer);
 const limit=make("p","classic-limit");limit.hidden=true;limit.setAttribute("role","status");wrap.insertBefore(limit,form);
