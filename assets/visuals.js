@@ -9,9 +9,10 @@
     return fields.every(function (f) { return !!str(item[f[0]], f[1]); });
   }
   V.parse = function (raw) {
-    if (typeof raw !== "string" || raw.length > 12000) return null;
+    if (typeof raw !== "string" || raw.length > 100000) return null;
     var o; try { o = JSON.parse(raw); } catch (_) { return null; }
-    if (!o || !str(o.title, 100)) return null;
+    if (o && o.type === "exam") return global.VerityExam && global.VerityExam.validate(o) ? o : null;
+    if (raw.length > 12000 || !o || !str(o.title, 100)) return null;
     if (o.type === "flow" || o.type === "cards") {
       return arr(o.items, 2, 8) && o.items.every(function (x) { return validItem(x, [["label",90],["text",350]]); }) ? o : null;
     }
@@ -56,7 +57,9 @@
     var refs = new Set((prose.match(/\[\d+\]/g)||[]));
     return parts.filter(function(p){
       if (!p.widget) return true;
-      var w=p.widget, visualRefs=JSON.stringify(w).match(/\[\d+\]/g)||[];
+      var w=p.widget;
+      if(w.type==="exam")return true;
+      var visualRefs=JSON.stringify(w).match(/\[\d+\]/g)||[];
       if(visualRefs.some(function(ref){return !refs.has(ref);}))return false;
       if(w.type==="bars"){
         var numeric=new Set((prose.match(/\d+(?:\.\d+)?/g)||[]).map(Number));
@@ -69,7 +72,8 @@
     return V.segments(text).map(function (p) {
       if (p.text !== undefined) return p.text;
       var w=p.widget, lines=[w.title];
-      if (w.type==="compare") { lines.push(w.headers.join(" | ")); w.rows.forEach(function (r) { lines.push(r.join(" | ")); }); }
+      if(w.type==="exam"){w.questions.forEach(function(q,i){lines.push((i+1)+". "+q.stem);q.options.forEach(function(o,j){lines.push("ABCD"[j]+". "+o.label);});});}
+      else if (w.type==="compare") { lines.push(w.headers.join(" | ")); w.rows.forEach(function (r) { lines.push(r.join(" | ")); }); }
       else w.items.forEach(function (x) { lines.push(w.type==="bars" ? x.label+": "+x.value+" "+w.unit : w.type==="flashcards" ? x.front+"\n"+x.back : x.label+": "+x.text); });
       if(w.basis) lines.push(w.basis);
       return lines.join("\n");
@@ -81,7 +85,8 @@
   function node(doc, tag, cls, text) {
     var e=doc.createElement(tag); if(cls)e.className=cls; if(text!==undefined)e.textContent=text; return e;
   }
-  V.render = function(doc,w,lang) {
+  V.render = function(doc,w,lang,ctx) {
+    if(w.type==="exam"&&global.VerityExam)return global.VerityExam.render(doc,w,lang,ctx);
     var ar=lang==="ar", section=node(doc,"section","vw vw--"+w.type);
     section.setAttribute("aria-label",w.title);
     section.appendChild(node(doc,"h3","vw-title",w.title));
