@@ -157,11 +157,15 @@
     var count = dv.getUint16(eocd + 10, true);
     var cdOffset = dv.getUint32(eocd + 16, true);
     var p = cdOffset;
+    var MAX_XML=8*1024*1024;
+    if(count>10000||cdOffset>=buffer.byteLength)throw Error("zip: archive limits exceeded");
 
     for (var n = 0; n < count; n++) {
+      if(p+46>buffer.byteLength)throw Error("zip: truncated directory");
       if (dv.getUint32(p, true) !== 0x02014b50) break;
       var method = dv.getUint16(p + 10, true);
       var compSize = dv.getUint32(p + 20, true);
+      var expandedSize = dv.getUint32(p + 24, true);
       var nameLen = dv.getUint16(p + 28, true);
       var extraLen = dv.getUint16(p + 30, true);
       var commentLen = dv.getUint16(p + 32, true);
@@ -170,6 +174,7 @@
       var name = new TextDecoder("utf-8").decode(nameBytes);
 
       if (name === wantedName) {
+        if(expandedSize>MAX_XML||compSize>MAX_XML||localOffset+30>buffer.byteLength)throw Error("zip: document too large or invalid");
         var lh = localOffset;
         if (dv.getUint32(lh, true) !== 0x04034b50) throw new Error("zip: bad local header");
         var lNameLen = dv.getUint16(lh + 26, true);
@@ -183,7 +188,13 @@
         if (method === 8 && typeof DecompressionStream !== "undefined") {
           var ds = new DecompressionStream("deflate-raw");
           var stream = new Blob([data]).stream().pipeThrough(ds);
-          return new Response(stream).text();
+          return (async function(){
+            var reader=stream.getReader(),chunks=[],total=0;
+            try{for(;;){var r=await reader.read();if(r.done)break;total+=r.value.byteLength;if(total>MAX_XML){await reader.cancel();throw Error("zip: expanded document too large");}chunks.push(r.value);}}
+            finally{reader.releaseLock();}
+            var result=new Uint8Array(total),at=0;chunks.forEach(function(c){result.set(c,at);at+=c.byteLength;});
+            return new TextDecoder("utf-8").decode(result);
+          })();
         }
         throw new Error("zip: unsupported compression " + method);
       }
