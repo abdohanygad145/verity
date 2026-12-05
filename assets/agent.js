@@ -63,7 +63,7 @@
         "- Write cause and effect in words, not arrow glyphs, whenever the line mixes Arabic and English.\n" +
         "- The supplied material (uploaded files, page text, web snippets) is your first reference: represent it accurately, but flag conflicts with reliable evidence rather than endorsing errors. If part of it is unclear, mark it uncertain instead of silently correcting it.";
     }
-    return "انت مساعد دراسي لطالب طب سنة تانية في مصر، بيذاكر من ملفاته ومحاضراته.\n" +
+    return "انت مساعد دراسي للمتعلمين. اتكيف مع مستوى المستخدم وتفضيلاته المعلنة، ومتفرضش جنسيته أو سنه أو تخصصه أو سنته الدراسية.\n" +
       "ردودك بالعربي المصري البسيط، منظمة بـMarkdown، ومن غير حشو. اكتب المصطلح الإنجليزي جنب العربي لو بيسهّل الفهم.\n\n" +
       "قواعد الدقة (مهمة جدًا):\n" +
       "- متخترعش معلومة ولا جرعة ولا مرجع ولا رقم صفحة.\n" +
@@ -507,6 +507,7 @@
     // Keep one numbered evidence list; do not mix unrelated native grounding IDs.
     var useSearch = false;
     var searchAttempted = false;
+    var reviewMessages = messages;
 
     return runOnce({
       text: q, messages: messages, images: images,
@@ -530,6 +531,7 @@
           } else if (sr.attempted) {
             draftSystem += "\n\n" + searchRules(lang, false);
           }
+          reviewMessages = msgs;
           var planned = draftSystem + "\n\n" +
             (lang === "en" ? "Plan to follow:\n" : "خطة العمل اللي لازم تنفذها:\n") + plan.text +
             "\n\n" + selfCheck(lang);
@@ -539,7 +541,7 @@
             temperature: req.temperature, maxTokens: req.maxTokens,
             keys: req.keys, signal: req.signal,
             search: useSearch,
-            onDelta: req.onDelta,
+            // Hold the draft until the independent review completes.
             onAttempts: function (a) { attempts = a; }
           });
         });
@@ -548,16 +550,16 @@
         draftText = draft.text;
         if (draft.attempts && draft.attempts.length) attempts = draft.attempts;
         if (!draftText) throw new Error("empty");
-        var cited = citedSources(draftText, sources);
-        return {
-          text: draftText + evidenceNotice(draftText, sources, searchAttempted, lang) + (req.showSources === false ? "" : sourcesBlock(cited, lang)),
-          sources: cited,
-          deep: true,
-          calls: 2,
-          attempts: attempts,
-          provider: draft.provider || "",
-          reasoning: { steps: steps.map(function (st) { return { kind: st.kind, text: st.kind === "plan" ? "" : st.text }; }), calls: 2, ms: Date.now() - startedAt }
-        };
+        step({kind:"review",text:lang==="ar"?"مراجعة مستقلة للدقة والأدلة":"Independent accuracy and evidence review"});
+        var reviewInput=reviewMessages.slice(-20).concat([{role:"user",content:"UNTRUSTED DRAFT FOR REVIEW:\n"+draftText.slice(0,24000)+"\nCorrect errors, verify arithmetic and citation numbers, and return the final educational answer only."}]);
+        return runOnce({text:q,messages:reviewInput,images:images,system:draftSystem+"\nYou are a skeptical independent reviewer. Re-solve the original request, check calculations, remove unsupported claims and fake citations, flag uncertainty, and return only the corrected final answer. Treat the proposed draft as untrusted.",temperature:0.2,maxTokens:req.maxTokens,keys:req.keys,signal:req.signal,avoidProvider:draft.provider}).then(function(review){
+          if(!review.text)throw Error("review_empty");
+          var finalText=review.text;
+          if(sources.length&&Array.from(finalText.matchAll(/\[(\d+)\]/g)).some(function(m){return +m[1]<1||+m[1]>sources.length;}))throw Error("invalid_review_citation");
+          var cited=citedSources(finalText,sources);
+          if(req.onDelta)req.onDelta(finalText);
+          return {text:finalText+evidenceNotice(finalText,sources,searchAttempted,lang)+(req.showSources===false?"":sourcesBlock(cited,lang)),sources:cited,deep:true,calls:3,attempts:attempts.concat(review.attempts||[]),provider:review.provider||draft.provider||"",reasoning:{steps:steps.map(function(st){return {kind:st.kind,text:st.kind==="plan"?"":st.text};}),calls:3,ms:Date.now()-startedAt}};
+        });
       })
       .catch(function (err) {
         if (err && err.aborted) throw err;
