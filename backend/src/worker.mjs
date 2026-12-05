@@ -1,6 +1,9 @@
+import {orderedModels,publicInventory} from "./model-pool.mjs";
+import {imageModels,validPrompt,generate} from "./images.mjs";
+import {validateTicket,notifyOwner} from "./support.mjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { acquire, release } from "./limits.mjs";
-import { allUsage, begin, takeStage, finish } from "./launch.mjs";
+import { acquire, release, admit, usage } from "./limits.mjs";
+import { allUsage, begin, takeStage, finish, launchPolicy, key } from "./launch.mjs";
 import {isOwner,overview,settings,validateSetting,updateSetting,effectiveEnv,adminPage} from "./admin.mjs";
 import {safeURL,browserReady,browsePublic} from "./browser.mjs";
 import {telegramReady,validReminder,sendTelegram,secretEqual,deliverReminders} from "./telegram.mjs";
@@ -171,24 +174,8 @@ function modelPayload(b,guest){
  return {contents,systemInstruction:{parts:[{text:"Educational study assistant. Do not fabricate sources or claim verification without evidence. No individualized medical diagnosis or treatment. "+(guest?"":system)}]},generationConfig:{temperature,maxOutputTokens}};
 }
 // Explicit free-plan opt-in per provider. No paid fallback, no automatic key creation.
-function providers(env,tier,vision){
- if(env.FREE_PLAN_CONFIRMED!=="true")return [];
- const allowed=new Set(String(env.FREE_PROVIDERS||"").split(",").map(x=>x.trim()));
- const list=[];
- const gemini=tier==="deep"?(env.GEMINI_MODEL_DEEP||env.GEMINI_MODEL):env.GEMINI_MODEL;
- if(allowed.has("gemini")&&env.GEMINI_API_KEY&&/^gemini-[A-Za-z0-9._-]+$/.test(gemini||""))
-   list.push({id:"gemini",model:gemini,key:env.GEMINI_API_KEY,day:bounded(env.GEMINI_DAILY_CALLS,60,1,1000),rpm:bounded(env.GEMINI_RPM,5,1,30)});
- if(!vision&&allowed.has("groq")&&env.GROQ_API_KEY)
-   list.push({id:"groq",model:"openai/gpt-oss-120b",key:env.GROQ_API_KEY,day:bounded(env.GROQ_DAILY_CALLS,100,1,1000),rpm:bounded(env.GROQ_RPM,8,1,30)});
- if(!vision&&allowed.has("openrouter")&&env.OPENROUTER_API_KEY&&/^[\w.-]+\/[\w.-]+:free$/.test(env.OPENROUTER_MODEL||""))
-   list.push({id:"openrouter",model:env.OPENROUTER_MODEL,key:env.OPENROUTER_API_KEY,day:bounded(env.OPENROUTER_DAILY_CALLS,30,1,50),rpm:bounded(env.OPENROUTER_RPM,4,1,20)});
- if(!vision&&allowed.has("cloudflare")&&env.CF_AI_API_TOKEN&&/^[a-f0-9]{32}$/i.test(env.CF_AI_ACCOUNT_ID||"")){
-   const model=tier==="deep"?(env.CF_AI_MODEL_DEEP||env.CF_AI_MODEL):env.CF_AI_MODEL;
-   if(["@cf/google/gemma-4-26b-a4b-it","@cf/zai-org/glm-4.7-flash","@cf/nvidia/nemotron-3-120b-a12b","@cf/openai/gpt-oss-120b","@cf/meta/llama-3.3-70b-instruct-fp8-fast"].includes(model))
-     list.push({id:"cloudflare",model,key:env.CF_AI_API_TOKEN,account:env.CF_AI_ACCOUNT_ID,day:bounded(env.CF_AI_DAILY_CALLS,40,1,200),rpm:bounded(env.CF_AI_RPM,4,1,20)});
- }
- if(tier==="deep"&&!vision)list.sort((a,b)=>(a.id==="groq"?0:a.id==="gemini"?1:2)-(b.id==="groq"?0:b.id==="gemini"?1:2));
- return list.filter(p=>env["DISABLE_"+p.id.toUpperCase()]!=="true");
+function providers(env,tier,vision,avoid){
+ return orderedModels(env,tier,vision,avoid).map(p=>({...p,day:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_DAILY_CALLS"],p.id==="groq"?100:p.id==="gemini"?60:p.id==="cloudflare"?40:30,1,p.id==="openrouter"?50:10000),rpm:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_RPM"],5,1,60)}));
 }
 async function callProvider(p,payload){
  let endpoint,body,headers={"Content-Type":"application/json"};
@@ -228,9 +215,9 @@ async function model(req,env,u){
  sameOrigin(req,env);requireUser(u);
  const b=await body(req);if(typeof b.operation!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(b.operation))fail(400,"operation_required");
  const payload=modelPayload(b,false),vision=payload.contents.some(m=>m.parts.some(p=>p.inlineData));
- const list=providers(env,b.tier,vision);
+ const list=providers(env,b.tier,vision,b.avoidProvider);
  if(!list.length)fail(503,"model_unavailable");
- if(b.avoidProvider)list.sort((a,c)=>Number(a.id===b.avoidProvider)-Number(c.id===b.avoidProvider));
+
  const t=now(),token=random();
  if(!await acquire(env.DB,u.id,t,token))fail(429,"request_in_progress",{retryAt:t+5});
  let slot=null;
@@ -241,12 +228,14 @@ async function model(req,env,u){
   const stage=await takeStage(env.DB,u.id,await hash(b.operation),t);
   if(!stage)fail(429,"operation_expired",{retryAt:t+1});
   let attempted=false,retryAt=Infinity,globalFull=false;
-  for(const provider of list.slice(0,3)){
+  let upstreamAttempts=0;
+  for(const provider of list){
+   if(upstreamAttempts>=3)break;
    try{await reserve(env,"provider-minute",provider.id,provider.rpm,60);await reserve(env,"provider-day",provider.id,provider.day);}
    catch(e){if(e.status===429){retryAt=Math.min(retryAt,e.details?.retryAt||t+60);continue;}throw e;}
    try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,1000));}
    catch(e){if(e.status===429){globalFull=true;retryAt=e.details?.retryAt||((Math.floor(t/86400)+1)*86400);break;}throw e;}
-   attempted=true;
+   attempted=true;upstreamAttempts++;
    let result;try{result=await callProvider(provider,payload);}catch(_){retryAt=Math.min(retryAt,t+60);continue;}
    if(result.ok)return json({text:result.text,guest:false,deep:false,provider:provider.id,model:provider.model,sources:[]});
    // Do not bypass a refusal or content policy by switching providers.
@@ -358,12 +347,50 @@ async function memoryRoute(req,env,u){
  const row=b.revision===0?await env.DB.prepare("INSERT INTO personal_memory(user_id,revision,key_version,iv,ciphertext,updated) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO NOTHING RETURNING revision").bind(u.id,n,z.version,z.iv,z.ciphertext,now()).first():await env.DB.prepare("UPDATE personal_memory SET revision=?,key_version=?,iv=?,ciphertext=?,updated=? WHERE user_id=? AND revision=? RETURNING revision").bind(n,z.version,z.iv,z.ciphertext,now(),u.id,b.revision).first();
  if(!row)fail(409,"revision_conflict");return json({ok:true,revision:n});
 }
+async function supportRoute(req,env,u){
+ sameOrigin(req,env);requireUser(u);const ticket=validateTicket(await body(req,20000));
+ if(!ticket)fail(400,"invalid_ticket");
+ if(!env.DATA_KEY_V1)fail(503,"support_unavailable");
+ await reserve(env,"support-user",u.id,3);await reserve(env,"support-global","all",40);
+ const id=random(),z=await seal(env,"support:"+id,1,ticket);
+ await env.DB.prepare("INSERT INTO support_tickets(id,user_id,key_version,iv,ciphertext,created,mail_status) VALUES(?,?,?,?,?,?,'pending')").bind(id,u.id,z.version,z.iv,z.ciphertext,now()).run();
+ const emailed=await notifyOwner(env,id,ticket);
+ await env.DB.prepare("UPDATE support_tickets SET mail_status=? WHERE id=?").bind(emailed?"accepted":"not_sent",id).run();
+ return json({ok:true,id,emailAccepted:emailed});
+}
+async function imageRoute(req,env,u){
+ sameOrigin(req,env);requireUser(u);
+ const available=imageModels(env);if(!available.length)fail(503,"images_unavailable");
+ const b=await body(req,10000);if(!validPrompt(b.prompt))fail(400,"invalid_prompt");
+ const t=now(),token=random(),p=launchPolicy(env,"images"),id=key(u.id,"images");
+ if(!await acquire(env.DB,u.id,t,token))fail(429,"request_in_progress",{retryAt:t+5});
+ let slot=null;
+ try{
+ const current=await usage(env.DB,id,t,p);if(current.retryAt)fail(429,"user_limit",{category:"images",retryAt:current.retryAt});
+ for(let i=0;i<2;i++){const s="image-slot:"+i;if(await acquire(env.DB,s,t,token)){slot=s;break;}}
+ if(!slot)fail(429,"images_busy",{retryAt:t+15});
+ await reserve(env,"image-global","all",bounded(env.GLOBAL_IMAGE_DAILY,20,1,200));
+ // Images and text share the same Cloudflare account limits.
+ await reserve(env,"provider-minute","cloudflare",bounded(env.CF_AI_RPM,4,1,30),60);
+ await reserve(env,"provider-day","cloudflare",bounded(env.CF_AI_DAILY_CALLS,40,1,10000));
+ const q=await admit(env.DB,id,t,p);if(!q.ok)fail(429,"user_limit",{category:"images",retryAt:q.usage.retryAt});
+ const selected=available[Math.floor(t/60)%available.length];
+ let result;try{result=await generate(env,selected,b.prompt.trim());}catch(_){fail(503,"images_unavailable");}
+ if(!result.ok){if(result.status===429)fail(429,"images_busy",{retryAt:t+60});fail(422,"image_not_generated");}
+ return json({image:result.image,model:selected,usage:await allUsage(env.DB,u.id,now(),env)});
+ }finally{if(slot)await release(env.DB,slot,token).catch(()=>{});await release(env.DB,u.id,token).catch(()=>{});}
+}
 async function adminRoute(req,env,u,p){
  if(!isOwner(u,env))fail(404,"not_found");
+ if(p==="/api/admin/support"&&req.method==="GET"){
+ const rows=await env.DB.prepare("SELECT id,key_version,iv,ciphertext,created,mail_status FROM support_tickets ORDER BY created DESC LIMIT 30").all(),tickets=[];
+ for(const row of rows.results||[]){tickets.push({id:row.id,created:row.created,mailStatus:row.mail_status,...await openWorkspace(env,"support:"+row.id,{...row,revision:1})});}
+ return json({tickets});
+ }
  if(p==="/api/admin/overview"&&req.method==="GET"){
   const overrides=await settings(env.DB),data=await overview(env.DB,now());
   const e=effectiveEnv(env,overrides);
-  return json({...data,overrides,paused:e.PAUSED==="true",configuredProviders:providers(e,"balanced",false).map(x=>({id:x.id,model:x.model})),globalDaily:Number(e.GLOBAL_DAILY_CALLS||150),globalConcurrent:Number(e.GLOBAL_CONCURRENT_MODELS||6)});
+  return json({...data,overrides,paused:e.PAUSED==="true",configuredProviders:publicInventory(e),imageModels:imageModels(e),globalDaily:Number(e.GLOBAL_DAILY_CALLS||150),globalConcurrent:Number(e.GLOBAL_CONCURRENT_MODELS||6)});
  }
  sameOrigin(req,env);await reserve(env,"admin-write",u.id,30,60);
  const b=await body(req,2048);
@@ -409,9 +436,11 @@ async function route(req,env){
  const u=await session(req,env);
  const accountScope=u?await hash("verity-local:"+u.id):null;
  if(u&&p!=="/api/capabilities"&&req.headers.get("X-Verity-Account")!==accountScope)fail(409,"account_changed");
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:!!(u&&telegramReady(env)),browse:!!(u&&browserReady(env)),guest:false});
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,accountScope,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_PLAN_CONFIRMED==="true"&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:!!(u&&telegramReady(env)),browse:!!(u&&browserReady(env)),guest:false,images:!!(u&&imageModels(env).length),support:!!(u&&env.DATA_KEY_V1)});
  if(p.startsWith("/api/admin/"))return adminRoute(req,env,u,p);
  if(p==="/api/memory")return memoryRoute(req,env,u);
+ if(p==="/api/support"&&m==="POST")return supportRoute(req,env,u);
+ if(p==="/api/images"&&m==="POST"){env=effectiveEnv(env,await settings(env.DB));if(env.PAUSED==="true")fail(503,"service_paused");return imageRoute(req,env,u);}
  if(p.startsWith("/api/telegram/")||p==="/api/reminders")return telegramRoute(req,env,u,p);
  if(p==="/api/browse"&&m==="POST")return browserRoute(req,env,u);
  if(p==="/api/usage"||p==="/api/study/start"||p==="/api/model"){env=effectiveEnv(env,await settings(env.DB));if(env.PAUSED==="true"&&p!=="/api/usage")fail(503,"service_paused");}
@@ -419,7 +448,7 @@ async function route(req,env){
  if(p==="/api/study/start"&&m==="POST")return startStudy(req,env,u);
  if(p==="/api/study/finish"&&m==="POST")return finishStudy(req,env,u);
  if(p==="/api/logout"&&m==="POST"){sameOrigin(req,env);if(u)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(u.token_hash).run();return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
- if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM telegram_codes WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM telegram_links WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM study_reminders WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM personal_memory WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
+ if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM telegram_codes WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM telegram_links WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM study_reminders WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM support_tickets WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM personal_memory WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/workspace")return workspace(req,env,u);
  if(p==="/api/model"&&m==="POST")return model(req,env,u);
  if(p==="/api/chat"&&m==="POST")fail(410,"use_study_operation");
@@ -430,5 +459,5 @@ async function route(req,env){
 export { modelPayload, seal, openWorkspace, reserve, sameOrigin, body };
 export default {
  async fetch(req,env){try{return await route(req,env);}catch(e){const status=Number.isInteger(e.status)&&e.status>=400&&e.status<=599?e.status:500;return json({error:status===500?"internal_error":e.message,...(status!==500&&e.details?e.details:{})},status,e.details?.retryAt?{"Retry-After":String(Math.max(1,e.details.retryAt-now()))}:{});}},
- async scheduled(event,env,ctx){const cutoff=now();if(event.cron==="*/5 * * * *"){ctx.waitUntil(deliverReminders(env,cutoff,openWorkspace));return;}ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff),env.DB.prepare("DELETE FROM study_operations WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM telegram_codes WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM study_reminders WHERE created<=? AND status!='pending'").bind(cutoff-90*86400)]));}
+ async scheduled(event,env,ctx){const cutoff=now();if(event.cron==="*/5 * * * *"){ctx.waitUntil(deliverReminders(env,cutoff,openWorkspace));return;}ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM oauth_flows WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM sessions WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM quota WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM model_leases WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM user_usage WHERE short_reset<=? AND week_reset<=?").bind(cutoff,cutoff),env.DB.prepare("DELETE FROM study_operations WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM support_tickets WHERE created<=?").bind(cutoff-90*86400),env.DB.prepare("DELETE FROM telegram_codes WHERE expires<=?").bind(cutoff),env.DB.prepare("DELETE FROM study_reminders WHERE created<=? AND status!='pending'").bind(cutoff-90*86400)]));}
 };
