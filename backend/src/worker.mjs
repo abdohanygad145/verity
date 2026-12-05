@@ -224,7 +224,7 @@ async function model(req,env,u){
 }
 const medicalSites="(site:who.int OR site:nih.gov OR site:cdc.gov OR site:nice.org.uk OR site:nhs.uk OR site:escardio.org OR site:heart.org OR site:idsociety.org OR site:kdigo.org OR site:diabetesjournals.org OR site:msdmanuals.com)";
 async function search(req,env,u){
- sameOrigin(req,env);requireUser(u);if(!env.SERPER_API_KEY)fail(503,"search_unavailable");
+ sameOrigin(req,env);requireUser(u);if(env.FREE_SEARCH_CONFIRMED!=="true"||!env.SERPER_API_KEY)fail(503,"search_unavailable");
  const b=await body(req,4096);if(typeof b.q!=="string"||b.q.length<3||b.q.length>200||/@|https?:\/\/|\b\d{7,}\b/i.test(b.q))fail(400,"bad_query");
  await reserve(env,"search-user",u.id,30);await reserve(env,"search-global","all",200);
  const r=await fetch("https://google.serper.dev/search",{method:"POST",headers:{"Content-Type":"application/json","X-API-KEY":env.SERPER_API_KEY},body:JSON.stringify({q:b.q+(b.medical?" "+medicalSites:""),num:8}),signal:AbortSignal.timeout(12000),redirect:"error"});
@@ -239,14 +239,21 @@ async function route(req,env){
  if(p==="/auth/callback"&&m==="GET")return callback(req,env,url);
  if(!p.startsWith("/api/")){
    if(p.startsWith("/auth/"))fail(404,"not_found");
-   if((["/","/index","/index.html","/dashboard","/dashboard.html"].includes(p))&&!await session(req,env))return redirect(env.APP_ORIGIN+"/login.html");
    if(!["GET","HEAD"].includes(m))fail(405,"method_not_allowed");
-   return protect(await env.ASSETS.fetch(req),false);
+   const publicPage=["/login","/login.html","/offline","/offline.html","/sw.js","/manifest.webmanifest"].includes(p)||p.startsWith("/assets/");
+   const identity=publicPage?null:await session(req,env);
+   if(!publicPage&&!identity)return redirect(env.APP_ORIGIN+"/login.html");
+   const asset=await env.ASSETS.fetch(req);
+   if(identity&&/text\/html/i.test(asset.headers.get("Content-Type")||"")){
+     const scope=await hash("verity-local:"+identity.id);
+     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true);
+   }
+   return protect(asset,false);
  }
  if(p==="/api/auth/config"&&m==="GET")return json({email:firebaseReady(env),apiKey:firebaseReady(env)?env.FIREBASE_WEB_API_KEY:null,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)});
  if(p==="/api/auth/exchange"&&m==="POST")return emailSession(req,env);
  const u=await session(req,env);
- if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
+ if(p==="/api/capabilities"&&m==="GET")return json({version:1,authenticated:!!u,advanced:!!(u&&providers(env,"balanced",false).length),search:!!(u&&env.FREE_SEARCH_CONFIRMED==="true"&&env.SERPER_API_KEY),sync:!!(u&&env.DATA_KEY_V1),google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET),telegram:false,browse:false,guest:false});
  if(p==="/api/usage"&&m==="GET"){requireUser(u);return json(await usage(env.DB,u.id,now(),policy(env)));}
  if(p==="/api/logout"&&m==="POST"){sameOrigin(req,env);if(u)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(u.token_hash).run();return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
  if(p==="/api/account"&&m==="DELETE"){sameOrigin(req,env);requireUser(u);await env.DB.batch([env.DB.prepare("DELETE FROM feedback WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM user_workspace WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(u.id),env.DB.prepare("DELETE FROM users WHERE id=?").bind(u.id)]);return json({ok:true},200,{"Set-Cookie":cookieValue(SESSION,"",0)});}
