@@ -46,3 +46,6 @@ CREATE TABLE IF NOT EXISTS telegram_links (user_id TEXT PRIMARY KEY REFERENCES u
 CREATE TABLE IF NOT EXISTS study_reminders (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,due INTEGER NOT NULL,key_version INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','claimed','sent','failed')),created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS reminder_due ON study_reminders(status,due);
 CREATE INDEX IF NOT EXISTS reminder_user ON study_reminders(user_id,created);
+
+CREATE TABLE IF NOT EXISTS support_tickets (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,key_version INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,created INTEGER NOT NULL,mail_status TEXT NOT NULL DEFAULT 'pending');
+CREATE INDEX IF NOT EXISTS support_created ON support_tickets(created);
