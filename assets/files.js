@@ -119,6 +119,7 @@
 
   function saveFullText(id, text) {
     if (!id || !text) return Promise.resolve(false);
+    if(global.VerityStorage&&global.VerityStorage.hosted){global.VerityStorage.store.setItem("file:"+id,String(text));return Promise.resolve(true);}
     return openDb().then(function (db) {
       return new Promise(function (resolve, reject) {
         var tx = db.transaction(DB_STORE, "readwrite");
@@ -131,6 +132,7 @@
 
   function loadFullText(id) {
     if (!id) return Promise.resolve("");
+    if(global.VerityStorage&&global.VerityStorage.hosted)return Promise.resolve(global.VerityStorage.store.getItem("file:"+id)||"");
     return openDb().then(function (db) {
       return new Promise(function (resolve, reject) {
         var tx = db.transaction(DB_STORE, "readonly");
@@ -357,6 +359,7 @@
   }
 
   global.Files = {
+    removeFullText: function(id){if(id&&global.VerityStorage&&global.VerityStorage.hosted)global.VerityStorage.store.removeItem("file:"+id);},
     saveFullText: saveFullText,
     loadFullText: loadFullText,
     extract: extract,
