@@ -1,0 +1,41 @@
+name: Verity release checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: verity-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build dependencies (no AI API calls)
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+      - name: Backend tests
+        working-directory: backend
+        run: npm test
+      - name: Existing clinical and study regression tests
+        run: |
+          node tests/clinical-smoke.cjs
+          node tests/exam-smoke.cjs
+          node tests/visuals-smoke.cjs
+      - name: Build public assets
+        working-directory: backend
+        run: node stage-assets.mjs
+      - name: Export evaluation prompts (not scored)
+        working-directory: backend
+        run: node evaluation-prompts.mjs /tmp/verity-evaluation-500.json
+      - name: Worker bundle dry run (no deploy)
+        working-directory: backend
+        run: npx wrangler deploy --dry-run --config wrangler.example.toml --outdir /tmp/verity-worker-build
