@@ -49,6 +49,12 @@ NVIDIA_PUBLIC_USE_CONFIRMED = "false"
 NVIDIA_MODELS = ""
 NVIDIA_DAILY_CALLS = "30"
 NVIDIA_RPM = "4"
+# SambaNova: free plan without payment method. Production models only.
+SAMBANOVA_MODELS = "DeepSeek-V3.1,Meta-Llama-3.3-70B-Instruct,gpt-oss-120b"
+SAMBANOVA_DAILY_CALLS = "20"
+SAMBANOVA_RPM = "20"
+# Optional local engine; enable only after browser/device smoke tests.
+LOCAL_AI_ENABLED = "false"
 CEREBRAS_DAILY_CALLS = "30"
 CEREBRAS_RPM = "4"
 OPENROUTER_MODELS = ""
