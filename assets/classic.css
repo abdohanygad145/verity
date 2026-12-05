@@ -127,3 +127,6 @@ html[data-account-scope] .legacy-api-settings { display:none !important; }
 
 .classic-ui .classic-menu [hidden],.classic-ui .classic-menu[hidden]{display:none!important;}
 .launch-dialog form{display:grid;gap:12px}.launch-dialog label{display:grid;gap:5px}.launch-dialog input,.launch-dialog textarea{width:100%;box-sizing:border-box}.launch-dialog img{max-width:100%;height:auto;border-radius:12px;}
+
+.classic-ui .classic-mode-label{font-size:12px;font-weight:500;color:var(--ink-2);white-space:nowrap;}
+.classic-ui .classic-menu #autoModeBtn[aria-pressed=true],.classic-ui .classic-menu #deepBtn[aria-pressed=true]{background:var(--accent-soft);color:var(--accent);}
