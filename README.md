@@ -1,0 +1,96 @@
+# Verity
+
+One page. No server, no account, no sign-in. Open the file and it works.
+
+---
+
+## Run it
+
+1. Open the `agent-chat-site` folder.
+2. Double click `index.html`.
+   If the browser blocks something, serve the folder instead:
+   ```
+   cd agent-chat-site
+   python3 -m http.server 8000
+   ```
+   then open `http://localhost:8000`.
+
+That is all. The first time, the status chip says "Add a key". You paste a key once and it stays in this browser.
+
+The first run shows two short screens: a welcome, then a choice to connect Telegram or pick **Later**. Nothing is required to start chatting. Telegram stays available in **Settings** afterwards; the link only turns on once the server is connected, and the screen says so instead of pretending.
+
+---
+
+## Keys
+
+Open **Settings** and paste a key into the first slot. One key is enough to run.
+
+- Each slot tells you where that key comes from and whether it is free.
+- The app files every key in the right place by itself, so you do not need to know which slot belongs to what.
+- **Test keys** tells you whether a key works.
+- Keys live in this browser's `localStorage`. Nothing is sent anywhere except the API call itself.
+
+Some providers give a free daily allowance. When it runs out, the app moves to another provider by itself instead of stopping.
+
+---
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `index.html` | Page structure |
+| `about.html` | The About page (header and footer link to it) |
+| `assets/styles.css` | All styling, colours, responsive rules |
+| `assets/app.js` | UI, chat, memory panel, skills, voice, attachments |
+| `assets/agent.js` | The one place that talks to a model, plus the memory layer |
+| `assets/providers.js` | Provider registry, one object per provider |
+| `assets/router.js` | Picks the model and walks the fallback chain |
+| `assets/skills.js` | The six skills (editable in the app) |
+| `assets/files.js` | Reads PDF, DOCX and images in the browser |
+| `assets/server.js` | The one seam for server calls (Telegram link). Empty until the server exists |
+| `assets/fonts/` | IBM Plex Sans Arabic, local, nothing fetched |
+| `assets/vendor/` | pdf.js for reading PDFs |
+
+---
+
+## Thinking modes
+
+A short question is one fast call. A long question, a question with numbers or arithmetic, a research request, or the **Deep think** toggle runs three steps:
+
+1. **Plan** works out what is being asked and what needs checking.
+2. **Draft** writes the answer, with web search when the question is factual or current, and lists its sources as links.
+3. **Review** attacks the draft: checks every factual claim and recomputes every number from scratch. You never see the review, only the corrected answer.
+
+Deep answers cost three requests, so a small counter in the top bar shows what is left today. When it runs out, the app falls back to single calls.
+
+---
+
+## Skills
+
+Five presets, editable in the **Skills** screen:
+
+- **Study**: explains from your material and quizzes you.
+- **Research**: structured research with sources and a confidence level.
+- **Flashcards**: question and answer pairs ready to paste into Anki.
+- **Exam**: a full exam with model answers and marks.
+- **My Files**: answers only from the files you uploaded, cites file and page, and says plainly when something is not in them.
+
+---
+
+## Memory
+
+Say "save this" or "remember that" in a chat and it is kept. Saved facts go into every new conversation. The **Memory** screen lists them, and you can edit, delete or clear all.
+
+---
+
+## What stays and what leaves
+
+**Stays in this browser:** chats, memory, settings, keys, skills.
+
+**Leaves:** the text of your message, the files attached to that message, and your saved memory facts. They go to whichever provider answers at that moment. There is no analytics, no tracking and no server in between.
+
+---
+
+## Deliberately not here
+
+No Google sign-in, no per-user quotas, nothing about video editing or motion graphics. Those are separate phases with their own plan.
