@@ -124,3 +124,6 @@ html.classic-ui[dir="ltr"] .msg--user{justify-content:flex-end;}
 
 /* Authenticated public workspace uses server-managed keys exclusively. */
 html[data-account-scope] .legacy-api-settings { display:none !important; }
+
+.classic-ui .classic-menu [hidden],.classic-ui .classic-menu[hidden]{display:none!important;}
+.launch-dialog form{display:grid;gap:12px}.launch-dialog label{display:grid;gap:5px}.launch-dialog input,.launch-dialog textarea{width:100%;box-sizing:border-box}.launch-dialog img{max-width:100%;height:auto;border-radius:12px;}
