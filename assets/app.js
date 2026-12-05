@@ -492,7 +492,7 @@
           return {
             id: m.id, role: m.role, content: m.content, tool: m.tool || null,
             skill: m.skill || null, error: m.error || null, errorText: m.errorText || "", ts: m.ts,
-            savedFact: m.savedFact || null, calls: m.calls == null ? null : m.calls,
+            savedFact: m.savedFact || null, examAnswers: m.examAnswers || null, quizAsk: !!m.quizAsk, calls: m.calls == null ? null : m.calls,
             interrupted: !!(m.interrupted || m.streaming),
             reasoning: m.reasoning ? { steps: (m.reasoning.steps || []).map(function (st) { return { kind: st.kind, text: st.kind === "plan" || st.kind === "draft" ? "" : String(st.text || "").slice(0, 2000) }; }), calls: m.reasoning.calls, ms: m.reasoning.ms, live: false } : null,
             attachments: (m.attachments || []).map(function (a) {
@@ -675,12 +675,27 @@
     });
   }
 
-  function renderAnswer(root, content, streaming) {
+  function renderAnswer(root, content, streaming, msg) {
     if (!window.VerityVisuals) { root.innerHTML = renderMarkdown(content); fixBidi(root); return; }
     root.textContent = "";
+    var widgetIndex = 0;
     window.VerityVisuals.segments(content, streaming).forEach(function (part) {
       if (part.widget) {
-        if (!streaming) root.appendChild(window.VerityVisuals.render(document, part.widget, state.ui.lang));
+        var index = widgetIndex++;
+        if (!streaming) {
+          var ctx = {};
+          if (part.widget.type === "exam" && msg) {
+            msg.examAnswers = msg.examAnswers || {};
+            ctx.answers = msg.examAnswers[index] || (msg.examAnswers[index] = {});
+            ctx.onChange = function () { flushChats(); };
+            ctx.onAsk = function (prompt) {
+              if (state.streaming) { toast(state.ui.lang === "ar" ? "انتظر انتهاء الرد الحالي." : "Wait for the current reply."); return; }
+              if (el.input.value.trim() || state.attachments.length) { toast(state.ui.lang === "ar" ? "احفظ المسودة الحالية أولاً." : "Finish your current draft first."); return; }
+              send(prompt, null, true, { quizAsk: true });
+            };
+          }
+          root.appendChild(window.VerityVisuals.render(document, part.widget, state.ui.lang, ctx));
+        }
       } else if (part.text.trim()) {
         var block = document.createElement("div");
         block.className = "answer-prose";
@@ -1182,7 +1197,7 @@
     if (msg.streaming && !msg.content) {
       bodyEl.innerHTML = '<span class="typing"><span></span><span></span><span></span></span>';
     } else {
-      renderAnswer(bodyEl, msg.content || "", msg.streaming);
+      renderAnswer(bodyEl, msg.content || "", msg.streaming, msg);
     }
 
     main.appendChild(meta);
@@ -1332,7 +1347,7 @@
   function updateStreamingNode(msg) {
     var node = el.messages.querySelector('[data-body="' + msg.id + '"]');
     if (!node) { renderMessages(); return; }
-    if (msg.content) renderAnswer(node, msg.content, msg.streaming);
+    if (msg.content) renderAnswer(node, msg.content, msg.streaming, msg);
     else node.innerHTML = '<span class="typing"><span></span><span></span></span>';
 
   }
@@ -1430,6 +1445,7 @@
 
     return list.map(function (m) {
       var content = m.content || "";
+      if (m.role === "assistant" && window.VerityVisuals && window.VerityVisuals.segments(content).some(function(p){return p.widget && p.widget.type === "exam";})) content = window.VerityVisuals.prose(content) + "\n[Interactive exam displayed; use the explicitly supplied question when tutoring.]";
       if (m.role === "user" && m.tool) {
         var tool = TOOLS.filter(function (x) { return x.id === m.tool; })[0];
         if (tool) content = tool.prompt[state.ui.lang].replace("{text}", content);
@@ -1438,13 +1454,14 @@
         role: m.role,
         content: content,
         attachments: (m.attachments || []).map(function (a) {
-          return { name: a.name, kind: a.kind, text: a.text || "", dataUrl: a.dataUrl, extraImages: a.extraImages };
+          return { name: a.name, kind: a.kind, text: a.text || "", dataUrl: a.dataUrl, extraImages: a.extraImages, truncated: a.truncated, fullText: a.fullText, lowTextPages: a.lowTextPages };
         })
       };
     });
   }
 
-  function send(text, toolId, retrying) {
+  function send(text, toolId, retrying, opts) {
+    opts = opts || {};
     if (state.streaming) return;
     if (state.attachments.some(function (a) { return a.kind === "pending"; })) { toast(state.ui.lang === "ar" ? "انتظر انتهاء قراءة الملفات." : "Wait for files to finish processing."); return; }
     var atts = state.attachments.slice();
@@ -1464,7 +1481,8 @@
     var userMsg = {
       id: uid(), role: "user", content: promptText,
       tool: toolId || null,
-      skill: toolId ? null : (state.activeSkillId || null),
+      skill: opts.quizAsk || toolId ? null : (state.activeSkillId || null),
+      quizAsk: !!opts.quizAsk,
       attachments: atts,
       savedFact: savedFact,
       ts: Date.now()
@@ -1518,9 +1536,10 @@
     Agent.sendToAgent({
       messages: requestMessages(chat),
       attachments: atts,
-      skill: state.activeSkillId ? skillById(state.activeSkillId) : null,
+      skill: userMsg.skill ? skillById(userMsg.skill) : null,
+      quizAsk: !!opts.quizAsk,
       memory: state.memory,
-      mode: state.ui.deep ? "deep" : "auto",
+      mode: opts.quizAsk || state.ui.deep ? "deep" : "auto",
       onStep: function (step) {
         if (!assistantMsg.reasoning) assistantMsg.reasoning = { steps: [], live: true, ms: 0 };
         assistantMsg.reasoning.steps = (assistantMsg.reasoning.steps || []).concat([step]);
@@ -1592,7 +1611,7 @@
     state.attachments = (userMsg.attachments || []).slice();
     state.activeSkillId = userMsg.skill || null;
     renderSkillButton();
-    send(userMsg.content, userMsg.tool, true);
+    send(userMsg.content, userMsg.tool, true, { quizAsk: !!userMsg.quizAsk });
   }
 
   function stopStreaming() {
