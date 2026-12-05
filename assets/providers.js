@@ -66,7 +66,7 @@
     return pump();
   }
 
-  function httpError(status, bodyText) {
+  function httpError(status, bodyText, retryAfter) {
     var detail = "";
     try {
       var parsed = JSON.parse(bodyText);
@@ -83,7 +83,10 @@
     else if (status === 404) code = "model";
     else if (status === 400 && /api key|api_key|credential|unauthor|invalid key/i.test(detail)) code = "auth";
     else if (status === 400 && /image|vision|multimodal|unsupported/i.test(detail)) code = "vision";
-    return ProviderError(code, detail, status);
+    var err = ProviderError(code, detail, status);
+    var ra = parseInt(retryAfter || "", 10);
+    if (!isNaN(ra) && ra > 0) err.retryAfter = ra;
+    return err;
   }
 
   function networkError(e) {
@@ -156,7 +159,7 @@
       signal: opts.signal
     })
       .then(function (res) {
-        if (!res.ok) return res.text().then(function (t) { throw httpError(res.status, t); });
+        if (!res.ok) return res.text().then(function (t) { throw httpError(res.status, t, res.headers.get("retry-after")); });
         var ctype = (res.headers.get("content-type") || "").toLowerCase();
         if (ctype.indexOf("application/json") !== -1 && !res.body) {
           return res.text().then(function (t) {
@@ -206,16 +209,16 @@
     if (opts.search) body.tools = [{ google_search: {} }];
 
     var url = p.baseUrl + "/models/" + encodeURIComponent(opts.model) +
-      ":streamGenerateContent?alt=sse&key=" + encodeURIComponent(opts.apiKey || "");
+      ":streamGenerateContent?alt=sse";
 
     return fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": opts.apiKey || "" },
       body: JSON.stringify(body),
       signal: opts.signal
     })
       .then(function (res) {
-        if (!res.ok) return res.text().then(function (t) { throw httpError(res.status, t); });
+        if (!res.ok) return res.text().then(function (t) { throw httpError(res.status, t, res.headers.get("retry-after")); });
         var ctype = (res.headers.get("content-type") || "").toLowerCase();
         if (ctype.indexOf("application/json") !== -1 && !res.body) {
           return res.text().then(function (t) {
