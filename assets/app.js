@@ -377,6 +377,13 @@
     searchKeyState: $("searchKeyState"),
     sourcesToggle: $("sourcesToggle"),
     callsNote: $("callsNote"),
+    pasteKey: $("pasteKey"),
+    pasteKeySave: $("pasteKeySave"),
+    pasteKeyNote: $("pasteKeyNote"),
+    tgQuiet: $("tgQuiet"),
+    tgCard: $("tgCard"),
+    tgRow2: $("tgRow2"),
+    tgHelp2: $("tgHelp2"),
     emptyBrand: $("emptyBrand"),
     deepBtn: $("deepBtn"),
     budgetChip: $("budgetChip"),
@@ -460,7 +467,20 @@
   function loadChats() {
     var saved = readJSON(LS_CHATS, []);
     if (!Array.isArray(saved)) return [];
-    return saved.filter(function (c) { return c && c.id && Array.isArray(c.messages); });
+    var chats = saved.filter(function (c) { return c && c.id && Array.isArray(c.messages); });
+    // النص الكامل محفوظ في IndexedDB، والمعاينة بس في localStorage
+    chats.forEach(function (c) {
+      (c.messages || []).forEach(function (m) {
+        (m.attachments || []).forEach(function (a) {
+          if (a && a.fullText && a.id && F.loadFullText) {
+            F.loadFullText(a.id).then(function (t) {
+              if (t) { a.text = t; a.fullText = false; }
+            });
+          }
+        });
+      });
+    });
+    return chats;
   }
 
   // بنشيل بيانات الصور الكبيرة قبل الحفظ عشان ما نملاش الـlocalStorage
@@ -476,6 +496,8 @@
               return {
                 id: a.id, name: a.name, kind: a.kind, mime: a.mime, size: a.size,
                 pages: a.pages || null, note: a.note || null,
+                pagesRead: a.pagesRead || null, truncated: !!a.truncated, lowTextPages: a.lowTextPages || 0,
+                fullText: !!(a.text && a.text.length > PERSIST_TEXT_CHARS),
                 text: a.text ? a.text.slice(0, PERSIST_TEXT_CHARS) : ""
               };
             })
@@ -572,8 +594,35 @@
   /* ============================================================
      ماركداون مبسّط وآمن
      ============================================================ */
-  function inlineMd(s) {
+  var AR_LETTER = /[\u0621-\u064A]/g;
+  var LA_LETTER = /[A-Za-z]/g;
+
+  // اتجاه السطر من محتواه: عربي لو نسبة حروفه معتبرة، وإلا لاتيني
+  function blockDir(text) {
+    var t = String(text || "");
+    var ar = (t.match(AR_LETTER) || []).length;
+    var la = (t.match(LA_LETTER) || []).length;
+    if (!ar) return "ltr";
+    if (!la) return "rtl";
+    return ar / (ar + la) >= 0.3 ? "rtl" : "ltr";
+  }
+
+  // السهم في سطر عربي ملتبس (بيتقلب مع البيدي)، فبينكتب بالكلام
+  function fixArrows(s, dir) {
+    if (dir !== "rtl") return s;
     return s
+      .replace(/\s*(?:→|⟶|⇒|->|=>)\s*/g, " يؤدي إلى ")
+      .replace(/\s*(?:←|⟵|⇐|<-|<=)\s*/g, " يؤدي إلى ")
+      .replace(/\s+/g, " ");
+  }
+
+  // التطويل الزخرفي في «الـ preload» بيطلع مربع تقيل في الخط، فبيتشال للعرض بس
+  function dropTatweel(s) {
+    return String(s).replace(/([\u0621-\u064A])[\u0640]+(?=\s|$)/g, "$1");
+  }
+
+  function inlineMd(s) {
+    return dropTatweel(s)
       .replace(/`([^`\n]+)`/g, function (_, c) { return "<code>" + c + "</code>"; })
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>")
@@ -687,7 +736,8 @@
         while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
           items.push(lines[i].replace(/^\s*[-*+]\s+/, "")); i++;
         }
-        out.push("<ul>" + items.map(function (it) { return "<li>" + inlineMd(it) + "</li>"; }).join("") + "</ul>");
+        var udir = blockDir(items.join(" "));
+        out.push('<ul dir="' + udir + '">' + items.map(function (it) { return "<li>" + inlineMd(fixArrows(it, udir)) + "</li>"; }).join("") + "</ul>");
         continue;
       }
 
@@ -696,7 +746,8 @@
         while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
           oitems.push(lines[i].replace(/^\s*\d+[.)]\s+/, "")); i++;
         }
-        out.push("<ol>" + oitems.map(function (it) { return "<li>" + inlineMd(it) + "</li>"; }).join("") + "</ol>");
+        var odir = blockDir(oitems.join(" "));
+        out.push('<ol dir="' + odir + '">' + oitems.map(function (it) { return "<li>" + inlineMd(fixArrows(it, odir)) + "</li>"; }).join("") + "</ol>");
         continue;
       }
 
@@ -709,7 +760,8 @@
         !/^\s*&gt;\s?/.test(lines[i]) &&
         !(lines[i].indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1]))
       ) { para.push(lines[i]); i++; }
-      out.push("<p>" + inlineMd(para.join("<br>")) + "</p>");
+      var pdir = blockDir(para.join(" "));
+      out.push("<p>" + inlineMd(fixArrows(para.join("<br>"), pdir)) + "</p>");
     }
     return out.join("");
   }
@@ -790,21 +842,30 @@
     return state.skills.filter(function (s) { return s.id === id; })[0] || null;
   }
 
+  var STARTERS = {
+    study: ["اشرحلي الفرق بين preload و afterload", "لخّصلي محاضرة القلب في ١٠ نقط", "اسألني ٥ أسئلة على اللي ذاكرته"],
+    research: ["ابحث عن أحدث guideline للضغط العالي", "قارن بين metformin و SGLT2 inhibitors", "هاتلي مصادر عن physiology of exercise"],
+    flashcards: ["اعمللي ١٠ فلاش كاردز على الـ cardiac cycle", "حوّل المحاضرة دي لكروت سؤال وجواب", "اعمل كروت على الأدوية المضادة للالتهاب"],
+    exam: ["امتحنّي ١٥ سؤال MCQ على الفسيولوجي", "اعمل امتحان مقالي على الكلى", "امتحنّي على المحاضرة اللي رفعتها"],
+    myfiles: ["لخّص الملف اللي رفعته", "استخرج أهم ١٠ تعريفات من المحاضرة", "إيه الأسئلة المتوقعة من الملف ده؟"],
+    clinical: ["حالة: ألم صدر، ابدأ بالـ differential", "إيه الـ red flags في الحالة دي؟", "اشرح approach للـ chest pain"]
+  };
+
   function renderSkillCards() {
     el.emptySkills.innerHTML = "";
-    state.skills.forEach(function (skill) {
-      var card = document.createElement("button");
-      card.type = "button";
-      card.className = "skill-card";
-      card.innerHTML =
-        '<span class="skill-card__icon">' + skill.icon + "</span>" +
-        '<span class="skill-card__name">' + escapeHtml(skill.name[state.ui.lang] || skill.name.ar) + "</span>" +
-        '<span class="skill-card__hint">' + escapeHtml(skill.hint[state.ui.lang] || skill.hint.ar) + "</span>";
-      card.addEventListener("click", function () {
-        setActiveSkill(skill.id);
+    var id = state.activeSkillId || "study";
+    var list = STARTERS[id] || STARTERS.study;
+    list.forEach(function (text) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "starter";
+      b.textContent = text;
+      b.addEventListener("click", function () {
+        el.input.value = text;
+        el.input.dispatchEvent(new Event("input"));
         el.input.focus();
       });
-      el.emptySkills.appendChild(card);
+      el.emptySkills.appendChild(b);
     });
   }
 
@@ -1103,14 +1164,32 @@
 
     main.appendChild(meta);
 
-    if (msg.reasoning && (msg.reasoning.plan || msg.reasoning.draft)) {
+    if (msg.error) {
+      var errBox = document.createElement("div");
+      errBox.className = "msg__error";
+      var map = {
+        daily_limit: "Daily limit reached.",
+        forbidden: "The server refused this site for now.",
+        network: "Network problem: could not reach the server.",
+        timeout: "The server took too long to answer.",
+        unavailable: "The server is unavailable right now.",
+        files_need_key: "Files need a personal key."
+      };
+      errBox.textContent = msg.errorText || map[msg.error] || "Something went wrong. Nothing was invented to fill the gap.";
+      main.appendChild(errBox);
+    }
+
+    var hasPlan = !!(msg.reasoning && (msg.reasoning.plan || msg.reasoning.draft));
+    var hasSteps = !!(msg.reasoning && msg.reasoning.steps && msg.reasoning.steps.length);
+    if (msg.reasoning && (hasPlan || hasSteps)) {
       var det = document.createElement("details");
       det.className = "reason";
       var sum = document.createElement("summary");
       var secs = Math.max(1, Math.round((msg.reasoning.ms || 0) / 1000));
+      var firstKind = (msg.reasoning.steps && msg.reasoning.steps[0] && msg.reasoning.steps[0].kind) || "search";
       var line = msg.reasoning.live
         ? t("thinkingStep")
-        : t("thoughtFor") + " " + secs + "s";
+        : (hasPlan ? t("thoughtFor") + " " + secs + "s" : (firstKind === "browse" ? "Opened the page" : t("searchedWeb")));
       line += " · " + callLabel(msg.reasoning.calls || 2);
       sum.innerHTML = '<svg class="reason__chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>' +
         "<span>" + escapeHtml(line) + "</span>";
@@ -1125,8 +1204,9 @@
       inner.innerHTML = steps.map(function (st) {
         var label = st.kind === "plan" ? t("reasonPlan")
           : (st.kind === "draft" ? t("reasonDraft")
-          : (st.kind === "search" ? t("searchedWeb") : ""));
-        var cls = "reason__step" + (st.kind === "search" ? " reason__step--search" : "");
+          : (st.kind === "search" ? t("searchedWeb")
+          : (st.kind === "browse" ? "Opened the page" : "")));
+        var cls = "reason__step" + (st.kind === "search" || st.kind === "browse" ? " reason__step--search" : "");
         return '<div class="' + cls + '"><span class="reason__label">' + escapeHtml(label) + '</span><div class="reason__text">' +
           escapeHtml(st.text || "") + "</div></div>";
       }).join("");
@@ -1135,7 +1215,7 @@
       main.appendChild(det);
     }
 
-    if (!(msg.reasoning && (msg.reasoning.plan || msg.reasoning.draft)) && !msg.streaming && msg.content) {
+    if (!hasPlan && !hasSteps && !msg.streaming && msg.content) {
       var callLine = document.createElement("div");
       callLine.className = "call-line";
       callLine.textContent = callLabel(msg.calls || 1);
@@ -1192,6 +1272,24 @@
     main.appendChild(actions);
 
     wrap.appendChild(avatar);
+    if (msg.attempts && msg.attempts.length) {
+      var attBox = document.createElement("details");
+      attBox.className = "attempts";
+      var attSum = document.createElement("summary");
+      attSum.textContent = "Details";
+      attBox.appendChild(attSum);
+      var attBody = document.createElement("div");
+      attBody.className = "attempts__body";
+      msg.attempts.forEach(function (a, i) {
+        var row = document.createElement("div");
+        row.className = "attempts__row";
+        row.textContent = (i + 1) + " · " + (a.provider || "?") + " · " + (a.code || "?") + (a.status ? " · " + a.status : "");
+        attBody.appendChild(row);
+      });
+      attBox.appendChild(attBody);
+      main.appendChild(attBox);
+    }
+
     wrap.appendChild(main);
     return wrap;
   }
@@ -1283,7 +1381,27 @@
   /* ============================================================
      الإرسال
      ============================================================ */
+  function applyGuestState() {
+    var guest = !hasAnyKey();
+    if (el.deepBtn) {
+      el.deepBtn.disabled = guest;
+      el.deepBtn.classList.toggle("is-off", guest);
+      el.deepBtn.title = guest
+        ? "Deep think needs a personal key. Guests get one call per question."
+        : t("deepHint");
+    }
+    if (el.attachBtn) { el.attachBtn.disabled = guest; el.attachBtn.title = guest ? "Files need a personal key." : "Attach a file"; }
+    if (el.imageBtn) { el.imageBtn.disabled = guest; el.imageBtn.title = guest ? "Images need a personal key." : "Attach an image"; }
+    return guest;
+  }
+
   function updateSendState() {
+    var noKey = !hasAnyKey();
+    var guest = applyGuestState();
+    if (el.input) el.input.placeholder = noKey ? "Paste a free Gemini or Groq key to start" : t("placeholder");
+    if (el.form) el.form.classList.toggle("is-nokey", noKey && !(window.Server && Server.configured && Server.configured()));
+    if (el.hint && guest) el.hint.textContent = "Guest mode: one answer per question, no files. Add a personal key in Settings for Deep think, files and higher limits.";
+    else if (el.hint && !guest) el.hint.textContent = t("hint");
     var hasText = el.input.value.trim().length > 0;
     var hasFiles = state.attachments.length > 0;
     el.sendBtn.disabled = state.streaming || (!hasText && !hasFiles);
@@ -1361,6 +1479,7 @@
     renderMessages();
     scrollToBottom(true);
 
+    var startedAt = Date.now();
     var lastPaint = 0;
     var pending = false;
     function paint() {
@@ -1412,11 +1531,17 @@
     }).catch(function (err) {
       if (err && err.aborted) return;
       assistantMsg.error = (err && err.code) || "unknown";
+      assistantMsg.errorText = (err && err.detail) || "";
       if (assistantMsg.error === "nokey") openSettings();
     }).then(function (res) {
       if (res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
       if (res && res.calls) assistantMsg.calls = res.calls;
+      if (res && res.attempts) assistantMsg.attempts = res.attempts;
       if (res && res.reasoning) assistantMsg.reasoning = res.reasoning;
+      if (res && res.deep === false && assistantMsg.reasoning && !assistantMsg.reasoning.plan) {
+        assistantMsg.reasoning.calls = 1;
+        assistantMsg.reasoning.ms = Date.now() - startedAt;
+      }
       if (assistantMsg.reasoning) assistantMsg.reasoning.live = false;
       assistantMsg.streaming = false;
       state.streaming = false;
@@ -1493,6 +1618,32 @@
       });
       chip.appendChild(rm);
       el.attachStrip.appendChild(chip);
+
+      if (att && att.truncated && att.pagesRead && att.pages) {
+        var more = document.createElement("button");
+        more.type = "button";
+        more.className = "file-chip__more";
+        more.textContent = "Read " + att.pagesRead + " of " + att.pages + " pages — read the rest";
+        more.addEventListener("click", function () {
+          more.disabled = true;
+          more.textContent = "Reading…";
+          F.extract(att._file, { maxPages: att.pages }).then(function (full) {
+            var i = state.attachments.indexOf(att);
+            if (i !== -1) state.attachments[i] = full;
+            renderAttachStrip();
+            updateSendState();
+          }).catch(function () {
+            more.disabled = false;
+            more.textContent = "Could not read the rest of this file";
+          });
+        });
+        el.attachStrip.appendChild(more);
+      } else if (att && att.lowTextPages && att.pages && att.lowTextPages >= Math.ceil(att.pages / 2)) {
+        var scanNote = document.createElement("span");
+        scanNote.className = "file-chip__more";
+        scanNote.textContent = "Little text on " + att.lowTextPages + " pages — probably a scan";
+        el.attachStrip.appendChild(scanNote);
+      }
     });
   }
 
@@ -1507,6 +1658,8 @@
       updateSendState();
 
       F.extract(file).then(function (att) {
+        att._file = file;
+        if (att.text && att.text.length > PERSIST_TEXT_CHARS && F.saveFullText) F.saveFullText(att.id, att.text);
         var i = state.attachments.indexOf(placeholder);
         if (i === -1) return;
         state.attachments[i] = att;
@@ -1604,7 +1757,11 @@
 
       var label = document.createElement("span");
       label.className = "key-slot__label";
-      label.textContent = slot.label[state.ui.lang] || slot.label.ar;
+      var savedId = P.detect(((state.draft && state.draft.keys[slot.id]) || "").trim());
+      var prov = savedId ? P.get(savedId) : null;
+      label.textContent = prov && prov.name
+        ? prov.name
+        : (slot.label[state.ui.lang] || slot.label.ar);
 
       var input = document.createElement("input");
       input.className = "input key-slot__input";
@@ -1659,6 +1816,26 @@
         hint.textContent = slot.hint[state.ui.lang] || slot.hint.ar;
         row.appendChild(hint);
       }
+      var dot = document.createElement("span");
+      dot.className = "key-slot__dot" + (((state.draft && state.draft.keys[slot.id]) || "").trim() ? " is-on" : "");
+      dot.setAttribute("aria-hidden", "true");
+      label.appendChild(dot);
+
+      if (((state.draft && state.draft.keys[slot.id]) || "").trim()) {
+        var del = document.createElement("button");
+        del.type = "button";
+        del.className = "key-slot__del";
+        del.textContent = "Delete";
+        del.addEventListener("click", function () {
+          if (state.draft) state.draft.keys[slot.id] = "";
+          input.value = "";
+          stateEl.textContent = t("keyEmpty");
+          stateEl.classList.remove("is-on");
+          renderKeySlots();
+        });
+        row.appendChild(del);
+      }
+
       el.keyList.appendChild(row);
     });
   }
@@ -1669,7 +1846,16 @@
     else el.settingsStatus.removeAttribute("data-tone");
   }
 
+  function applyTelegramState() {
+    var on = !!(window.Server && Server.configured && Server.configured());
+    if (el.tgQuiet) el.tgQuiet.hidden = on;
+    if (el.tgCard) el.tgCard.hidden = !on;
+    if (el.tgRow2) el.tgRow2.hidden = !on;
+    if (el.tgHelp2) el.tgHelp2.hidden = on;
+  }
+
   function openSettings() {
+    applyTelegramState();
     state.draft = {
       keys: (function () {
         var k = {};
@@ -1861,10 +2047,52 @@
         el.searchKeyState.classList.toggle("is-on", !!val);
       }
     });
+    function savePastedKey() {
+      if (!el.pasteKey) return;
+      var val = el.pasteKey.value.trim();
+      if (!val) return;
+      var id = P.detect(val);
+      if (!id) {
+        if (el.pasteKeyNote) {
+          el.pasteKeyNote.hidden = false;
+          el.pasteKeyNote.textContent = "That does not look like a key from a provider this app knows.";
+        }
+        return;
+      }
+      if (!state.draft) state.draft = JSON.parse(JSON.stringify(state.settings));
+      state.draft.keys[id] = val;
+      state.settings.keys[id] = val;
+      saveSettings();
+      el.pasteKey.value = "";
+      renderKeySlots();
+      if (el.pasteKeyNote) {
+        el.pasteKeyNote.hidden = false;
+        el.pasteKeyNote.textContent = "Saved. Testing it now…";
+      }
+      Agent.testKey(id, val).then(function (r) {
+        if (!el.pasteKeyNote) return;
+        el.pasteKeyNote.hidden = false;
+        el.pasteKeyNote.textContent = r && r.ok
+          ? "Saved and working (" + (r.model || "model") + ")."
+          : "Saved, but the test failed" + (r && r.status ? " (HTTP " + r.status + ")" : "") + (r && r.model ? " on " + r.model : "") + ".";
+      });
+    }
+    if (el.pasteKeySave) el.pasteKeySave.addEventListener("click", savePastedKey);
+    if (el.pasteKey) el.pasteKey.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") { ev.preventDefault(); savePastedKey(); }
+    });
+
+    if (el.input) el.input.addEventListener("click", function () {
+      if (!hasAnyKey()) openSettings();
+    });
+
     if (el.sourcesToggle) el.sourcesToggle.addEventListener("click", function () {
       var on = el.sourcesToggle.getAttribute("aria-checked") !== "true";
       el.sourcesToggle.setAttribute("aria-checked", on ? "true" : "false");
       if (state.draft) state.draft.showSources = on;
+      state.settings.showSources = on;
+      saveSettings();
+      setStatus(on ? "Sources on." : "Sources off.", "ok");
     });
 
     if (el.tgConnect2) el.tgConnect2.addEventListener("click", function () {
@@ -2049,6 +2277,7 @@
   }
 
   function showOnboard() {
+    applyTelegramState();
     if (!el.onboard) return;
     el.onboard.hidden = false;
     if (el.tgPhone) el.tgPhone.focus();
@@ -2058,6 +2287,9 @@
   function dismissWelcome() {
     lsSet(LS_WELCOME, "1");
     if (el.welcome) el.welcome.hidden = true;
+    // تليجرام مش متوصل لسه، فالخطوة بتتخطى والمستخدم بيروح على طول لصندوق السؤال
+    var tgLive = !!(window.Server && Server.configured && Server.configured() && Server.telegramLive && Server.telegramLive());
+    if (!tgLive) { lsSet(LS_ONBOARD, "1"); if (el.onboard) el.onboard.hidden = true; if (el.input) el.input.focus(); return; }
     if (lsGet(LS_ONBOARD) !== "1") { showOnboard(); return; }
     if (el.input) el.input.focus();
   }
