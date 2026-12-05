@@ -436,6 +436,7 @@ async function route(req,env){
    }
    if(!publicPage&&!identity)return redirect(env.APP_ORIGIN+"/login.html");
    const ocr=p==="/ocr"||p==="/ocr/"||p==="/ocr.html"||p.startsWith("/assets/ocr/vendor/");
+   const offline=p==="/offline"||p==="/offline.html";
    const local=p==="/local"||p==="/local/"||p==="/local.html"||p.startsWith("/assets/local/");
    if(local&&env.LOCAL_AI_ENABLED!=="true")fail(404,"not_found");
    const hybrid=env.LOCAL_AI_ENABLED==="true"&&!!identity&&(p==="/"||p==="/index.html"||p==="/index");
@@ -444,7 +445,7 @@ async function route(req,env){
      const scope=await hash("verity-local:"+identity.id);
      return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true,ocr,local,hybrid);
    }
-   return protect(asset,false,ocr,local);
+   return protect(asset,false,ocr,local||(offline&&env.LOCAL_AI_ENABLED==="true"));
  }
  if(p==="/api/auth/config"&&m==="GET")return json({email:firebaseReady(env),apiKey:firebaseReady(env)?env.FIREBASE_WEB_API_KEY:null,google:!!(env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET)});
  if(p==="/api/auth/exchange"&&m==="POST")return emailSession(req,env);
