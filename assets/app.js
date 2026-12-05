@@ -94,9 +94,9 @@
       history: "المحادثات",
       settings: "الإعدادات",
       skills: "المهارات",
-      emptyTitle: "ابدأ محادثة",
+      emptyTitle: "إزاي أقدر أساعدك؟",
       emptySub: "ارفع محاضرة أو صور سلايدات، واختار مهارة تذاكر بيها.",
-      placeholder: "اكتب رسالتك…",
+      placeholder: "اسأل Verity…",
       inputLabel: "رسالتك",
       send: "إرسال",
       stop: "إيقاف",
@@ -196,9 +196,9 @@
       history: "Chats",
       settings: "Settings",
       skills: "Skills",
-      emptyTitle: "Start a chat",
+      emptyTitle: "How can I help?",
       emptySub: "Upload a lecture or slide photos, then pick a skill to study with.",
-      placeholder: "Write a message…",
+      placeholder: "Ask Verity…",
       inputLabel: "Your message",
       send: "Send",
       stop: "Stop",
@@ -468,7 +468,7 @@
   function loadUI() {
     var saved = readJSON(LS_UI, {}) || {};
     return {
-      lang: saved.lang === "ar" ? "ar" : "en",
+      lang: saved.lang === "en" ? "en" : "ar",
       theme: saved.theme === "light" ? "light" : "dark",
       readAloud: !!saved.readAloud,
       deep: !!saved.deep
@@ -2587,7 +2587,8 @@
     renderDeepBtn();
     updateBudget();
     if (el.welcomeBtn) el.welcomeBtn.addEventListener("click", dismissWelcome);
-    maybeWelcome();
+    if (el.welcome) el.welcome.hidden = true;
+    if (el.onboard) el.onboard.hidden = true;
     if(migratedLegacyKeys){openSettings();var v=document.getElementById("vaultStatus");if(v)v.textContent="Old plaintext keys were removed from persistent settings. They are available for this session; encrypt them now to keep them after closing.";}
     if (location.hash === "#settings") openSettings();
     window.addEventListener("hashchange", function () {
