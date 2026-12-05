@@ -326,6 +326,27 @@
         googleConfigured: !o.localOnly && (!!key || serverSearch()), googleResults: google.length, pubmedResults: pubmed.length };
     });
   };
+  // Public documentation and health-topic search. No credentials required.
+  W.documentation = function(term) {
+    return timedFetch("https://developer.mozilla.org/api/v1/search?locale=en-US&q="+encodeURIComponent(term)).then(function(r){
+      return (Array.isArray(r.json?.documents)?r.json.documents:[]).slice(0,5).filter(function(d){return typeof d.mdn_url==="string"&&/^\/en-US\/docs\//.test(d.mdn_url);}).map(function(d){return {url:"https://developer.mozilla.org"+d.mdn_url,title:clean(d.title),site:"MDN Web Docs",snippet:clean(d.summary||"").slice(0,900),evidenceType:"documentation excerpt"};});
+    });
+  };
+  var medlineCache=new Map(),lastMedline=0;
+  W.medline = async function(term) {
+    var t=Date.now(),cached=medlineCache.get(term);
+    // NLM asks callers to cache search results for 12–24 hours. PubMed and other enabled search still run.
+    if(cached&&t-cached.at<12*3600000)return cached.rows.map(r=>({...r,cached:true}));
+    if(t-lastMedline<1500)return [];
+    lastMedline=t;
+    try {
+      const res=await fetch("https://wsearch.nlm.nih.gov/ws/query?db=healthTopics&rettype=brief&retmax=4&tool=verity&term="+encodeURIComponent(term),{signal:AbortSignal.timeout(9000),credentials:"omit"});
+      if(!res.ok)return [];
+      const doc=new DOMParser().parseFromString(await res.text(),"application/xml");if(doc.querySelector("parsererror"))return [];
+      const rows=[...doc.querySelectorAll("document")].map(d=>({url:d.getAttribute("url"),title:clean(d.querySelector('content[name="title"]')?.textContent),site:"MedlinePlus, National Library of Medicine",snippet:clean(d.querySelector('content[name="FullSummary"],content[name="fullSummary"]')?.textContent).slice(0,1500),evidenceType:"health-topic summary"})).filter(r=>r.snippet.length>=60&&/^https:\/\/medlineplus\.gov\/[a-z0-9]+\.html$/i.test(r.url||""));
+      medlineCache.set(term,{at:t,rows});if(medlineCache.size>25)medlineCache.delete(medlineCache.keys().next().value);return rows;
+    }catch(_){return [];}
+  };
   W.trustedClinical = trustedClinical;
 
   W.isMedical = isMedical;
