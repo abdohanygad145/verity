@@ -41,15 +41,15 @@ const hint=move("hint",profilePanel),usage=move("usageNotice",profilePanel);
 const localizeLinks=[["a[href='dashboard.html']","Learning dashboard","متابعة المذاكرة"],["a[href='ocr.html']","Scan lecture (OCR)","قراءة محاضرة مصورة"],["#agentToolsBtn","Agent workspace","مهام المساعد"],["#cloudLogin","Sign in","تسجيل الدخول"],["a[href='about.html']","About Verity","عن Verity"]];
 localizeLinks.forEach(([sel,en,arabic])=>{const e=profilePanel.querySelector(sel);if(e){const span=e.querySelector("span");const target=span||e;target.dataset.en=en;target.dataset.ar=arabic;target.classList.add("classic-label");}});
 // The single title opens skill and thinking options, without showing tool chips all the time.
-const brand=btn("classicBrand","classic-brand"),brandName=$("brandName"),chev=icon("m7 10 5 5 5-5");chev.classList.add("classic-chevron");brand.append(brandName,chev);accessible(brand,"Verity modes","أوضاع Verity");
+const brand=btn("classicBrand","classic-brand"),brandName=$("brandName"),chev=icon("m7 10 5 5 5-5");chev.classList.add("classic-chevron");const modeLabel=make("span","classic-mode-label");modeLabel.id="classicModeLabel";modeLabel.textContent="Auto";brand.append(brandName,modeLabel,chev);accessible(brand,"Verity modes","أوضاع Verity");
 const modePanel=make("div","classic-menu classic-mode-menu");modePanel.id="classicModeMenu";
-move("skillBtn",modePanel);move("deepBtn",modePanel);top.insertBefore(brand,top.querySelector(".topbar__spacer"));top.append(modePanel);menu(brand,modePanel);
+const auto=btn("autoModeBtn","skill-btn");auto.textContent="Auto";auto.setAttribute("aria-pressed","true");modePanel.append(auto);move("deepBtn",modePanel);move("skillBtn",modePanel);top.insertBefore(brand,top.querySelector(".topbar__spacer"));top.append(modePanel);menu(brand,modePanel);
 // Single-row input with one plus menu. Preserve the existing file, image and quick-tool actions.
 const plus=btn("classicPlus","icon-btn classic-plus");plus.append(icon("M12 5v14M5 12h14"));accessible(plus,"Add files and tools","إضافة ملفات وأدوات");
 const plusPanel=make("div","classic-menu classic-plus-menu");plusPanel.id="classicPlusMenu";
 const attach=move("attachBtn",plusPanel),image=move("imageBtn",plusPanel);label(attach,"Attach file","إرفاق ملف");label(image,"Attach image","إرفاق صورة");
 const imageTool=btn("createImageBtn","tool-btn");imageTool.hidden=true;imageTool.textContent="Create image";plusPanel.append(imageTool);
-const localLink=make("a","tool-btn");localLink.id="localAiLink";localLink.href="local.html";localLink.target="_blank";localLink.rel="noopener noreferrer";localLink.hidden=true;localLink.textContent="Local AI";plusPanel.append(localLink);
+const localSetup=btn("hybridSetup","tool-btn");localSetup.hidden=true;localSetup.textContent="Prepare local AI";modePanel.append(localSetup);
 const mediaLink=make("a","tool-btn");mediaLink.href="media.html";mediaLink.id="mediaStudioLink";mediaLink.target="_blank";mediaLink.rel="noopener noreferrer";mediaLink.textContent="Media Studio";mediaLink.hidden=true;plusPanel.append(mediaLink);
 move("tools",plusPanel);wrap.append(plusPanel);form.append(plus);menu(plus,plusPanel);
 const disclaimer=make("p","classic-disclaimer");wrap.append(disclaimer);
