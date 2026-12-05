@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { acquire, release } from "./limits.mjs";
 import { allUsage, begin, takeStage, finish } from "./launch.mjs";
-import {isOwner,overview,settings,validateSetting,updateSetting,effectiveEnv} from "./admin.mjs";
+import {isOwner,overview,settings,validateSetting,updateSetting,effectiveEnv,adminPage} from "./admin.mjs";
 
 // Same-origin staging backend. No third-party credentials are returned to clients.
 // Deploy only after configuring a separate D1 database, secrets and OAuth redirect.
@@ -87,6 +87,7 @@ async function callback(req,env,url){
  return establishSession(req,env,id);
 }
 async function establishSession(req,env,id){
+ if(await env.DB.prepare("SELECT 1 AS ok FROM blocked_users WHERE user_id=?").bind(id).first())fail(403,"account_blocked");
  const raw=random(),old=await session(req,env);
  if(old)await env.DB.prepare("DELETE FROM sessions WHERE token_hash=?").bind(old.token_hash).run();
  await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO users(id,created) VALUES(?,?)").bind(id,now()),env.DB.prepare("INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)").bind(await hash(raw),id,now()+AUTH_SECONDS)]);
@@ -314,9 +315,13 @@ async function route(req,env){
    if(!["GET","HEAD"].includes(m))fail(405,"method_not_allowed");
    const publicPage=["/login","/login.html","/offline","/offline.html","/sw.js","/manifest.webmanifest"].includes(p)||p.startsWith("/assets/");
    const identity=publicPage?null:await session(req,env);
-   if((p==="/admin"||p==="/admin/"||p==="/admin.html")&&!isOwner(identity,env))fail(404,"not_found");
+   if(p==="/admin"||p==="/admin/"||p==="/admin.html"){
+     if(!isOwner(identity,env))fail(404,"not_found");
+     const scope=await hash("verity-local:"+identity.id);
+     return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(new Response(adminPage,{headers:{"Content-Type":"text/html; charset=utf-8"}})),true);
+   }
    if(!publicPage&&!identity)return redirect(env.APP_ORIGIN+"/login.html");
-   const asset=await env.ASSETS.fetch((p==="/admin"||p==="/admin/")?new Request(env.APP_ORIGIN+"/admin.html",req):req);
+   const asset=await env.ASSETS.fetch(req);
    if(identity&&/text\/html/i.test(asset.headers.get("Content-Type")||"")){
      const scope=await hash("verity-local:"+identity.id);
      return protect(new HTMLRewriter().on("html",{element(el){el.setAttribute("data-account-scope",scope);}}).transform(asset),true);
