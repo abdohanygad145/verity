@@ -50,7 +50,20 @@
       }
     });
     flush();
-    return parts;
+    // A visual may summarize prose, but it cannot be the sole home of citations
+    // or introduce new numeric chart values. This is a consistency check only.
+    var prose = parts.filter(function(p){return p.text !== undefined;}).map(function(p){return p.text;}).join("\n");
+    var refs = new Set((prose.match(/\[\d+\]/g)||[]));
+    return parts.filter(function(p){
+      if (!p.widget) return true;
+      var w=p.widget, visualRefs=JSON.stringify(w).match(/\[\d+\]/g)||[];
+      if(visualRefs.some(function(ref){return !refs.has(ref);}))return false;
+      if(w.type==="bars"){
+        var numeric=new Set((prose.match(/\d+(?:\.\d+)?/g)||[]).map(Number));
+        return w.items.every(function(x){return numeric.has(x.value);});
+      }
+      return true;
+    });
   };
   V.plain = function (text) {
     return V.segments(text).map(function (p) {
