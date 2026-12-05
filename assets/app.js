@@ -630,13 +630,7 @@
   }
 
   // السهم في سطر عربي ملتبس (بيتقلب مع البيدي)، فبينكتب بالكلام
-  function fixArrows(s, dir) {
-    if (dir !== "rtl") return s;
-    return s
-      .replace(/\s*(?:→|⟶|⇒|->|=>)\s*/g, " يؤدي إلى ")
-      .replace(/\s*(?:←|⟵|⇐|<-|<=)\s*/g, " يؤدي إلى ")
-      .replace(/\s+/g, " ");
-  }
+  function fixArrows(s) { return s; }
 
   // التطويل الزخرفي في «الـ preload» بيطلع مربع تقيل في الخط، فبيتشال للعرض بس
   function dropTatweel(s) {
@@ -644,57 +638,36 @@
   }
 
   function inlineMd(s) {
+    // Work on escaped text. Code spans and links are handled before emphasis so
+    // scientific notation, markdown symbols in code, and URLs stay unchanged.
     function emphasis(x) {
-      return x.replace(/\x60([^\x60\n]+)\x60/g,function(_,c){return "<code>"+c+"</code>";})
-        .replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>")
+      return x.replace(/\*\*([^*\n]+)\*\*/g,"<strong>$1</strong>")
         .replace(/(^|[\s(])\*([^*\n]+)\*/g,"$1<em>$2</em>")
-        .replace(/~~([^~]+)~~/g,"<del>$1</del>");
+        .replace(/~~([^~\n]+)~~/g,"<del>$1</del>");
     }
-    var text=dropTatweel(s),out="",last=0,m,re=/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+    var text=String(s),out="",last=0,m;
+    var re=/\x60([^\x60\n]+)\x60|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
     while((m=re.exec(text))){
       out+=emphasis(text.slice(last,m.index));last=re.lastIndex;
-      var url=m[2].replace(/&amp;/g,"&");
+      if(m[1]!==undefined){out+="<code dir=\"ltr\">"+m[1]+"</code>";continue;}
+      var url=m[3].replace(/&amp;/g,"&");
       try{
         var parsed=new URL(url);
         if(!/^https?:$/.test(parsed.protocol)||parsed.username||parsed.password||/[<>"'\u0000-\u0020]/.test(url))throw Error("Unsafe URL");
-        out+='<a href="'+escapeHtml(parsed.href)+'" target="_blank" rel="noopener noreferrer">'+emphasis(m[1])+"</a>";
-      }catch(_){out+=emphasis(m[1]);}
+        out+='<a href="'+escapeHtml(parsed.href)+'" target="_blank" rel="noopener noreferrer">'+emphasis(m[2])+"</a>";
+      }catch(_){out+=emphasis(m[2]);}
     }
     return out+emphasis(text.slice(last));
   }
 
-  var LATIN_RUN = /[A-Za-z][A-Za-z0-9+#.'’_\-]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9+#.'’_\-]*)*/g;
-
-  // بيلفّ أي مقطع لاتيني في <bdi> عشان العربي والإنجليزي مايتلخبطوش في نفس السطر
+  // Never rewrite scientific symbols or guess the semantic direction of a formula.
+  // Native bidirectional layout plus per-block direction preserves the original text.
   function fixBidi(root) {
-    if (!root || !document.createTreeWalker) return;
-    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-    var nodes = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode);
-
-    nodes.forEach(function (node) {
-      var parent = node.parentNode;
-      for (var p = parent; p && p !== root; p = p.parentNode) {
-        if (/^(CODE|PRE|SCRIPT|STYLE|BDI|TEXTAREA)$/.test(p.nodeName)) return;
-      }
-      var text = node.nodeValue || "";
-      if (!/[A-Za-z]/.test(text)) return;
-      LATIN_RUN.lastIndex = 0;
-      if (!LATIN_RUN.test(text)) return;
-      LATIN_RUN.lastIndex = 0;
-
-      var frag = document.createDocumentFragment();
-      var last = 0;
-      var m;
-      while ((m = LATIN_RUN.exec(text))) {
-        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
-        var bdi = document.createElement("bdi");
-        bdi.textContent = m[0];
-        frag.appendChild(bdi);
-        last = m.index + m[0].length;
-      }
-      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
-      parent.replaceChild(frag, node);
+    if(!root||!root.querySelectorAll)return;
+    root.querySelectorAll("p,h1,h2,h3,h4,h5,h6,li,th,td,blockquote,pre,code").forEach(function(node){
+      if(node.matches("pre,code")){node.setAttribute("dir","ltr");return;}
+      if(node.closest(".vw,.exam-widget"))return;
+      node.setAttribute("dir",blockDir(node.textContent));
     });
   }
 
@@ -730,7 +703,7 @@
   }
 
   function renderMarkdown(src) {
-    var text = String(src == null ? "" : src);
+    var text = String(src == null ? "" : src).replace(/\r\n?/g,"\n");
     var html = "";
     var segments = text.split(/```/);
     for (var s = 0; s < segments.length; s++) {
@@ -747,83 +720,53 @@
   }
 
   function renderBlocks(escaped) {
-    var lines = escaped.split("\n");
-    var out = [];
-    var i = 0;
-
-    function isTableSep(line) {
-      return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+    var lines=escaped.replace(/\r\n?/g,"\n").split("\n"),out=[],i=0;
+    var heading=/^\s{0,3}(#{1,6})\s+(.+)$/,rule=/^\s*([-*_])\1{2,}\s*$/,quote=/^\s*&gt;\s?/,list=/^([ \t]*)([-*+]|[\d\u0660-\u0669\u06f0-\u06f9]+[.)])\s+(.+)$/;
+    function sep(line){return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line||"");}
+    function isTable(at){return (lines[at]||"").includes("|")&&sep(lines[at+1]);}
+    function cells(line){return line.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(function(c){return c.trim();});}
+    function attr(text){return ' dir="'+blockDir(text)+'"';}
+    function num(s){return Number(s.replace(/[\u0660-\u0669\u06f0-\u06f9]/g,function(c){return String(c.charCodeAt(0)%16);}).replace(/[.)]$/,""))||1;}
+    function indent(m){return m[1].replace(/\t/g,"    ").length;}
+    function ordered(m){return /[.)]$/.test(m[2]);}
+    function renderList(depth){
+      var first=list.exec(lines[i]);if(!first)return "";
+      var base=indent(first),ol=ordered(first),tag=ol?"ol":"ul",items=[],direction=[];
+      while(i<lines.length){
+        var m=list.exec(lines[i]);if(!m||indent(m)!==base||ordered(m)!==ol)break;
+        var content=m[3];direction.push(content);i++;
+        var body=inlineMd(content);
+        while(i<lines.length){
+          var child=list.exec(lines[i]);
+          if(child&&indent(child)>base&&depth<5){body+=renderList(depth+1);continue;}
+          if(!child&&lines[i].trim()&&/^[ \t]+/.test(lines[i])&&lines[i].match(/^[ \t]*/)[0].length>base&&!heading.test(lines[i])&&!rule.test(lines[i])&&!quote.test(lines[i])&&!isTable(i)){body+="<br>"+inlineMd(lines[i].trim());i++;continue;}
+          break;
+        }
+        items.push("<li"+attr(content)+">"+body+"</li>");
+      }
+      return "<"+tag+attr(direction.join(" "))+(ol?' start="'+Math.min(num(first[2]),999999)+'"':"")+">"+items.join("")+"</"+tag+">";
     }
-    function cells(line) {
-      return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(function (c) { return c.trim(); });
-    }
-
-    while (i < lines.length) {
-      var line = lines[i];
-      if (!line.trim()) { i++; continue; }
-
-      var h = /^(#{1,6})\s+(.*)$/.exec(line);
-      if (h) {
-        var level = Math.min(h[1].length + 1, 4);
-        out.push("<h" + level + ">" + inlineMd(h[2].trim()) + "</h" + level + ">");
-        i++; continue;
+    function boundary(at){var l=lines[at]||"";return heading.test(l)||rule.test(l)||quote.test(l)||list.test(l)||isTable(at);}
+    while(i<lines.length){
+      var line=lines[i],h=heading.exec(line);
+      if(!line.trim()){i++;continue;}
+      if(h){var level=Math.min(h[1].length+1,4);out.push("<h"+level+attr(h[2])+">"+inlineMd(h[2].replace(/\s+#+\s*$/,""))+"</h"+level+">");i++;continue;}
+      if(rule.test(line)){out.push("<hr>");i++;continue;}
+      if(isTable(i)){
+        var head=cells(line);i+=2;var rows=[];
+        while(i<lines.length&&lines[i].includes("|")&&lines[i].trim()&&!boundary(i)){rows.push(cells(lines[i++]));}
+        var thead="<thead><tr>"+head.map(function(c){return '<th scope="col"'+attr(c)+">"+inlineMd(c)+"</th>";}).join("")+"</tr></thead>";
+        var tbody="<tbody>"+rows.map(function(r){return "<tr>"+head.map(function(_,ci){var c=r[ci]||"";return "<td"+attr(c)+">"+inlineMd(c)+"</td>";}).join("")+"</tr>";}).join("")+"</tbody>";
+        out.push('<div class="answer-table-scroll" tabindex="0"><table'+attr(head.join(" "))+">"+thead+tbody+"</table></div>");continue;
       }
-
-      if (/^\s*([-*_])\1{2,}\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
-
-      if (line.indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-        var head = cells(line);
-        i += 2;
-        var rows = [];
-        while (i < lines.length && lines[i].indexOf("|") !== -1 && lines[i].trim()) { rows.push(cells(lines[i])); i++; }
-        var thead = "<thead><tr>" + head.map(function (c) { return "<th>" + inlineMd(c) + "</th>"; }).join("") + "</tr></thead>";
-        var tbody = "<tbody>" + rows.map(function (r) {
-          return "<tr>" + head.map(function (_, ci) { return "<td>" + inlineMd(r[ci] || "") + "</td>"; }).join("") + "</tr>";
-        }).join("") + "</tbody>";
-        out.push("<table>" + thead + tbody + "</table>");
-        continue;
+      if(quote.test(line)){
+        var q=[];while(i<lines.length&&quote.test(lines[i]))q.push(lines[i++].replace(quote,""));
+        out.push("<blockquote"+attr(q.join(" "))+">"+q.map(inlineMd).join("<br>")+"</blockquote>");continue;
       }
-
-      if (/^\s*&gt;\s?/.test(line)) {
-        var quote = [];
-        while (i < lines.length && /^\s*&gt;\s?/.test(lines[i])) {
-          quote.push(lines[i].replace(/^\s*&gt;\s?/, "")); i++;
-        }
-        out.push("<blockquote>" + inlineMd(quote.join("<br>")) + "</blockquote>");
-        continue;
-      }
-
-      if (/^\s*[-*+]\s+/.test(line)) {
-        var items = [];
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          items.push(lines[i].replace(/^\s*[-*+]\s+/, "")); i++;
-        }
-        var udir = blockDir(items.join(" "));
-        out.push('<ul dir="' + udir + '">' + items.map(function (it) { return "<li>" + inlineMd(fixArrows(it, udir)) + "</li>"; }).join("") + "</ul>");
-        continue;
-      }
-
-      if (/^\s*\d+[.)]\s+/.test(line)) {
-        var oitems = [];
-        while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-          oitems.push(lines[i].replace(/^\s*\d+[.)]\s+/, "")); i++;
-        }
-        var odir = blockDir(oitems.join(" "));
-        out.push('<ol dir="' + odir + '">' + oitems.map(function (it) { return "<li>" + inlineMd(fixArrows(it, odir)) + "</li>"; }).join("") + "</ol>");
-        continue;
-      }
-
-      var para = [];
-      while (
-        i < lines.length && lines[i].trim() &&
-        !/^(#{1,6})\s+/.test(lines[i]) &&
-        !/^\s*[-*+]\s+/.test(lines[i]) &&
-        !/^\s*\d+[.)]\s+/.test(lines[i]) &&
-        !/^\s*&gt;\s?/.test(lines[i]) &&
-        !(lines[i].indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1]))
-      ) { para.push(lines[i]); i++; }
-      var pdir = blockDir(para.join(" "));
-      out.push("<p>" + inlineMd(fixArrows(para.join("<br>"), pdir)) + "</p>");
+      if(list.test(line)){out.push(renderList(0));continue;}
+      var para=[line];i++;
+      while(i<lines.length&&lines[i].trim()&&!boundary(i))para.push(lines[i++]);
+      out.push("<p"+attr(para.join(" "))+">"+para.map(inlineMd).join("<br>")+"</p>");
     }
     return out.join("");
   }
@@ -1174,6 +1117,7 @@
     if (msg.role === "user") {
       var body = document.createElement("div");
       body.className = "msg__body";
+      body.setAttribute("dir",blockDir(msg.content||""));
       if (msg.attachments && msg.attachments.length) body.appendChild(attachmentChips(msg.attachments));
       if (msg.tool || msg.skill) {
         var inner = document.createElement("div");
@@ -1189,6 +1133,7 @@
       } else if (msg.content) {
         var textEl = document.createElement("div");
         textEl.textContent = msg.content;
+        textEl.setAttribute("dir",blockDir(msg.content));
         body.appendChild(textEl);
       }
       if (msg.savedFact) {
