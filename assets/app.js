@@ -530,6 +530,7 @@
     if (!clean) return null;
     var fact = { id: uid(), text: clean.slice(0, 400), ts: Date.now() };
     state.memory.unshift(fact);
+    state.memory=state.memory.slice(0,300);
     saveMemory();
     renderMemory();
     return fact.id;
@@ -1543,6 +1544,9 @@
     var promptText = text || t("defaultAttachPrompt");
     var chat = ensureChat();
 
+    if(!retrying&&window.VerityLearning&&lsGet((window.verityStorageKey||function(x){return x;})("verity.learning.optin"))==="1"){
+      var learned=VerityLearning.detect(promptText);if(learned.length){state.memory=VerityLearning.update(state.memory,promptText);saveMemory();toast(state.ui.lang==="ar"?"اتحفظ تفضيلك في الذاكرة.":"Study preference saved.");}
+    }
     var memIntent = retrying ? null : detectMemoryIntent(promptText, chat);
     var savedFact = null;
     if (memIntent && memIntent.fact) {
@@ -2011,6 +2015,31 @@
   /* ============================================================
      الأحداث
      ============================================================ */
+  function bindLearning(){
+    var opt=document.getElementById("learnOptIn"), controls=document.getElementById("memoryCloudControls"),key=(window.verityStorageKey||function(x){return x;})("verity.learning.optin");
+    if(opt){opt.checked=lsGet(key)==="1";opt.addEventListener("change",function(){lsSet(key,opt.checked?"1":"0");});}
+    if(!controls)return;
+    var revision=null;
+    function status(t){el.memoryStatus.textContent=t;}
+    function available(){var c=window.Server&&Server.capabilities&&Server.capabilities();controls.hidden=!(c&&c.authenticated&&c.sync);}
+    document.getElementById("memoryBtn").addEventListener("click",available);
+    document.getElementById("memoryCloudLoad").onclick=async function(){
+      if(!confirm("Replace this workspace's current personal memory with your encrypted cloud copy?"))return;
+      var r=await Server.cloud("/api/memory","GET");if(!r.ok)return status("Cloud memory unavailable.");
+      if(!Array.isArray(r.data.memory))return status("Invalid memory format.");revision=r.data.revision;
+      state.memory=r.data.memory;saveMemory();renderMemory();status("Cloud memory restored.");
+    };
+    document.getElementById("memoryCloudSave").onclick=async function(){
+      if(!confirm("Save these personal study preferences and facts in your account's encrypted cloud memory? Do not save sensitive information."))return;
+      if(revision===null){var prior=await Server.cloud("/api/memory","GET");if(!prior.ok)return status("Cloud memory unavailable.");if(prior.data.revision&&!confirm("Replace the existing cloud memory?"))return;revision=prior.data.revision;}
+      var r=await Server.cloud("/api/memory","PUT",{revision:revision,memory:state.memory.slice(0,300)});
+      if(r.ok){revision=r.data.revision;status("Encrypted cloud memory saved.");}else{revision=null;status("Cloud memory not saved. Check for changes on another device.");}
+    };
+    document.getElementById("memoryCloudDelete").onclick=async function(){
+      if(!confirm("Delete cloud memory? Local facts remain unless you clear them too."))return;
+      var r=await Server.cloud("/api/memory","DELETE");if(r.ok){revision=0;status("Cloud memory deleted.");}else status("Cloud deletion failed.");
+    };
+  }
   function bindCloud(){
     var panel=document.getElementById("cloudPanel"),login=document.getElementById("cloudLogin"),status=document.getElementById("cloudStatus");
     if(!panel||!login||!status||!window.Server)return;
@@ -2195,7 +2224,7 @@
     });
     el.memorySave.addEventListener("click", function () {
       state.memory = state.memory.filter(function (f) { return String(f.text || "").trim(); })
-        .map(function (f) { return { id: f.id, text: String(f.text).trim().slice(0, 400), ts: f.ts }; });
+        .map(function (f) { return { id: f.id, text: String(f.text).trim().slice(0, 400), ts: f.ts,kind:f.kind,slot:f.slot }; });
       saveMemory();
       renderMemory();
       closeMemory();
@@ -2545,6 +2574,7 @@
   function init() {
     el.html.setAttribute("data-theme", state.ui.theme);
     bind();
+    bindLearning();
     if(window.VerityStorage&&window.VerityStorage.hosted){document.querySelectorAll('a[href="dashboard.html"]').forEach(function(link){link.addEventListener("click",async function(e){e.preventDefault();if(state.streaming)return toast("Finish the current answer first.");if(window.VerityStorage.temporary())return toast("Use an encrypted workspace to retain dashboard history across pages.");flushChats();if(await window.VerityStorage.flush())location.href="dashboard.html";});});}
     Promise.all(hydrationJobs).finally(function(){hydrating=false;updateSendState();});
     if("serviceWorker" in navigator && location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(function(){});
