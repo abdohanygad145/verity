@@ -1233,7 +1233,7 @@
       retry.textContent = t("retry");
       retry.addEventListener("click", function () { retryMessage(msg.id); });
       err.appendChild(retry);
-      if (msg.error === "nokey" || msg.error === "auth" || msg.error === "novision" || msg.error === "toolong") {
+      if (!document.documentElement.hasAttribute("data-account-scope") && (msg.error === "nokey" || msg.error === "auth" || msg.error === "novision" || msg.error === "toolong")) {
         var openBtn = document.createElement("button");
         openBtn.type = "button";
         openBtn.textContent = t("openSettings");
@@ -1317,6 +1317,7 @@
   }
 
   function errorText(code) {
+    if(document.documentElement.hasAttribute("data-account-scope")&&["nokey","auth","model_unavailable","unavailable","user_limit","daily_limit","service_busy","service_daily_limit","providers_busy","service_paused"].includes(code))return state.ui.lang==="ar"?"الخدمة السحابية غير متاحة أو بلغت الحصة. جرّب Auto أو أعد المحاولة بعد التجديد.":"Cloud service is unavailable or at its limit. Try Auto or retry when capacity resets.";
     var map = {
       nokey: "errNoKey", auth: "errNoKey", exhausted: "errBusy",
       network: "errNetwork", empty: "errEmpty", blocked: "errBlocked",
@@ -1405,10 +1406,10 @@
   function applyGuestState() {
     var guest = !hasAnyKey();
     if (el.deepBtn) {
-      el.deepBtn.disabled = guest;
-      el.deepBtn.classList.toggle("is-off", guest);
+      el.deepBtn.disabled = guest && !document.documentElement.hasAttribute("data-account-scope");
+      el.deepBtn.classList.toggle("is-off", el.deepBtn.disabled);
       el.deepBtn.title = guest
-        ? "Deep think needs a personal key. Guests get one call per question."
+        ? (document.documentElement.hasAttribute("data-account-scope")?"Deep think uses cloud models; service may be unavailable.":"Deep think needs a personal key. Guests get one call per question.")
         : t("deepHint");
     }
     if (el.attachBtn) { el.attachBtn.disabled = guest; el.attachBtn.title = guest ? "Files need a personal key." : "Attach a file"; }
@@ -1442,15 +1443,16 @@
   function updateSendState() {
     var noKey = !hasAnyKey();
     var guest = applyGuestState();
-    if (el.input) el.input.placeholder = noKey && !(window.Server && Server.configured()) ? (state.ui.lang === "ar" ? "أضف مفتاح API للبدء" : "Add an API key to start") : t("placeholder");
+    if (el.input) el.input.placeholder = !document.documentElement.hasAttribute("data-account-scope") && noKey && !(window.Server && Server.configured()) ? (state.ui.lang === "ar" ? "أضف مفتاح API للبدء" : "Add an API key to start") : t("placeholder");
     if (el.form) el.form.classList.toggle("is-nokey", noKey && !(window.Server && Server.configured && Server.configured()));
-    if (el.hint && guest) el.hint.textContent = window.Server && Server.configured() ? "Guest mode: limited answers, no files. Sign in when available or add a personal key." : "Sign in when available or add a personal model key in Settings.";
+    if(el.hint&&document.documentElement.hasAttribute("data-account-scope"))el.hint.textContent=state.ui.lang==="ar"?"Auto يختار المحرك المناسب؛ Deep think يستخدم السحابة.":"Auto selects the appropriate engine; Deep think uses cloud models.";
+    else if (el.hint && guest) el.hint.textContent = window.Server && Server.configured() ? "Guest mode: limited answers, no files. Sign in when available or add a personal key." : "Sign in when available or add a personal model key in Settings.";
     else if (el.hint && cloudModelAvailable()) el.hint.textContent = "Signed-in model access · server quotas apply · avoid identifiable patient data.";
     else if (el.hint) el.hint.textContent = t("hint");
     var hasText = el.input.value.trim().length > 0;
     var hasFiles = state.attachments.length > 0;
     paintUsage();
-    el.sendBtn.disabled = !!quotaBlock() || hydrating || state.streaming || (!hasText && !hasFiles) || state.attachments.some(function (a) { return a.kind === "pending"; });
+    el.sendBtn.disabled = hydrating || state.streaming || (!hasText && !hasFiles) || state.attachments.some(function (a) { return a.kind === "pending"; });
     el.stopBtn.hidden = !state.streaming;
     el.input.setAttribute("aria-busy", state.streaming ? "true" : "false");
   }
@@ -1479,8 +1481,7 @@
 
   function send(text, toolId, retrying, opts) {
     opts = opts || {};
-    if(quotaBlock()){paintUsage();toast(state.ui.lang==='ar'?'الحصة العامة غير متاحة مؤقتًا.':'Service temporarily limited.');return;}
-    if(document.documentElement.hasAttribute("data-account-scope")&&!cloudModelAvailable()){toast("Model service is not ready. Sign in again or try later.");return;}
+    // Allow the hybrid router to handle a cloud quota or temporary outage. The server enforces cloud quotas.
     if (hydrating) { toast("Restoring saved attachments. Try again shortly."); return; }
     if (state.streaming) return;
     if (state.attachments.some(function (a) { return a.kind === "pending"; })) { toast(state.ui.lang === "ar" ? "انتظر انتهاء قراءة الملفات." : "Wait for files to finish processing."); return; }
@@ -1561,6 +1562,7 @@
       attachments: atts,
       skill: userMsg.skill ? skillById(userMsg.skill) : null,
       quizAsk: !!opts.quizAsk,
+      tool: toolId || null,
       memory: state.memory,
       mode: opts.quizAsk || state.ui.deep ? "deep" : "auto",
       onStep: function (step) {
@@ -2028,7 +2030,8 @@
     if(Server.probe)Server.probe().then(function(){paint();if(Server.getUsage)Server.getUsage();});
     document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible"&&document.documentElement.hasAttribute("data-account-scope")&&Server.probe)Server.probe().then(paint);});
     window.addEventListener('verity-usage',function(){updateBudget();updateSendState();});
-    var lastBlocked=false;setInterval(function(){var blocked=!!quotaBlock();if(lastBlocked&&!blocked&&Server.getUsage)Server.getUsage();lastBlocked=blocked;paintUsage();if(!blocked)updateSendState();},15000);
+    window.addEventListener('verity-local-state',updateSendState);
+    var lastBlocked=false;setInterval(function(){var blocked=!!quotaBlock();if(lastBlocked&&!blocked&&Server.getUsage)Server.getUsage();lastBlocked=blocked;paintUsage();updateSendState();},15000);
   }
 
   function bindVault() {
@@ -2078,9 +2081,11 @@
       send(el.input.value, null);
     });
     el.stopBtn.addEventListener("click", stopStreaming);
+    var autoMode=document.getElementById("autoModeBtn");
+    if(autoMode)autoMode.addEventListener("click",function(){state.ui.deep=false;saveUI();renderDeepBtn();});
     if (el.deepBtn) {
       el.deepBtn.addEventListener("click", function () {
-        state.ui.deep = !state.ui.deep;
+        state.ui.deep = true;
         saveUI();
         renderDeepBtn();
       });
@@ -2421,6 +2426,9 @@
     if (!el.deepBtn) return;
     el.deepBtn.classList.toggle("is-on", !!state.ui.deep);
     el.deepBtn.setAttribute("aria-pressed", state.ui.deep ? "true" : "false");
+    var auto=document.getElementById("autoModeBtn"),label=document.getElementById("classicModeLabel");
+    if(auto){auto.setAttribute("aria-pressed",String(!state.ui.deep));auto.classList.toggle("is-on",!state.ui.deep);}
+    if(label)label.textContent=state.ui.deep?"Deep think":"Auto";
   }
 
   var LS_WELCOME = (window.verityStorageKey||function(x){return x;})("zill.welcome.v1");
