@@ -255,7 +255,8 @@
 
   function isClinical(text) {
     var t = text || "";
-    if (/(case|patient|complains|presents with|year[- ]old|diagnos|differential|which of the following|MCQ|dose|dosage|mg\/|mmHg|bpm)/i.test(t)) return true;
+    if (/(\bpatient\b|clinical case|complains of|presents with|year[- ]old|diagnos|differential|dosage|mg\/|mmHg|\bbpm\b)/i.test(t)) return true;
+    if (/(which of the following|\bMCQ\b|\bcase\b)/i.test(t) && window.WebSearch && window.WebSearch.isMedical(t)) return true;
     if (/(مريض|حالة|التشخيص|أي مما يلي|اي مما يلي|جرعة|بيشتكي|بتشكو|عنده|عندها)/.test(t)) return true;
     return false;
   }
@@ -292,8 +293,10 @@
   }
 
   function wantsSearch(req, text) {
+    if (req.skill && req.skill.id === "myfiles") return false;
     if (req.search === false) return false;
     if (req.search === true) return true;
+    if (window.WebSearch && window.WebSearch.isMedical(text)) return true;
     if (req.skill && req.skill.id === "research") return true;
     // ملفاته المرفوعة بتتغطى في المهارات التانية، فالبحث بيتفعّل بس لما السؤال
     // بيطلب حاجة من برّه أو حاجة حديثة أو سعر أو رقم محتاج مصدر.
@@ -370,7 +373,7 @@
     if (!hasModelKey) return Promise.resolve({ results: [], queries: [], attempted: false });
     var queries = window.WebSearch.buildQueries(question);
     if (!queries.length) return Promise.resolve({ results: [], queries: [], attempted: false });
-    return window.WebSearch.run({ queries: queries, keys: req.keys })
+    return window.WebSearch.run({ queries: queries, keys: req.keys, question: question })
       .then(function (r) {
         return { results: r.results || [], queries: r.queries || queries, attempted: true };
       })
@@ -715,7 +718,7 @@
       return k !== "search" && String((req.keys || {})[k] || "").trim();
     });
 
-    if (req.clinical && (!req.skill || req.skill.id !== "myfiles") && req.mode !== "fast") {
+    if (req.clinical && (!req.skill || req.skill.id !== "myfiles")  ) {
       if (hasModelKey) return clinicalPipeline(req, messages, images);
       return Promise.resolve({ text: req.lang === "en"
         ? "Clinical review requires a personal model API key in Settings. Guest mode cannot perform the three-stage evidence review; no unverified clinical answer was generated."
