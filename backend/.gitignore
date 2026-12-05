@@ -1,0 +1,6 @@
+node_modules/
+public/
+wrangler.toml
+.dev.vars*
+.env*
+.wrangler/
