@@ -32,7 +32,7 @@ function protect(response,api=true,ocr=false,local=false){
  h.set("X-Content-Type-Options","nosniff");h.set("X-Frame-Options","DENY");
  h.set("Referrer-Policy","no-referrer");h.set("Cross-Origin-Opener-Policy","same-origin");
  h.set("Permissions-Policy","camera=(), microphone=(), geolocation=(), payment=()");
- h.set("Strict-Transport-Security","max-age=31536000");const localCSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co https://raw.githubusercontent.com https://github.com https://*.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+ h.set("Strict-Transport-Security","max-age=31536000");const localCSP="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co https://*.xethub.hf.co https://raw.githubusercontent.com https://github.com https://*.githubusercontent.com https://en.wikipedia.org https://ar.wikipedia.org https://api.duckduckgo.com https://eutils.ncbi.nlm.nih.gov; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
  h.set("Content-Security-Policy",local?localCSP:ocr?CSP.replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'"):CSP);
  if(api)h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
 }
