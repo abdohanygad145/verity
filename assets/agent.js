@@ -931,6 +931,8 @@
     if(!P.shouldTryLocal(req,category,H.ready()))return sendCloud(req);
     return Promise.resolve().then(function(){return H.answer(req);}).catch(function(err){
       if(req.signal?.aborted||!P.mayFallBack(err))throw err;
+      // Do not silently substitute an ungrounded cloud answer when evidence is missing.
+      if(["local_evidence_missing","local_evidence_invalid"].includes(err?.code))return {text:req.lang==="en"?"I could not retrieve enough relevant evidence from the selected trusted sources. Try a more specific search or select Deep think for a separate analysis.":"لم أجد أدلة كافية من المصادر الموثوقة المحددة للإجابة. جرّب سؤالًا أدق أو اختر Deep think لإجراء تحليل منفصل.",calls:0,deep:false};
       if(req.onReset)req.onReset();
       return sendCloud(req);
     });
