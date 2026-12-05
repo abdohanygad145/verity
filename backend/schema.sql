@@ -28,3 +28,9 @@ CREATE TABLE IF NOT EXISTS model_leases (
  user_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS lease_expiry ON model_leases(expires);
+
+CREATE TABLE IF NOT EXISTS study_operations (
+ user_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, category TEXT NOT NULL,
+ remaining INTEGER NOT NULL CHECK(remaining>=0), expires INTEGER NOT NULL, files INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS study_operation_expiry ON study_operations(expires);
