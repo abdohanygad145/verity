@@ -376,6 +376,7 @@
     searchEye: $("searchEye"),
     searchKeyState: $("searchKeyState"),
     sourcesToggle: $("sourcesToggle"),
+    callsNote: $("callsNote"),
     emptyBrand: $("emptyBrand"),
     deepBtn: $("deepBtn"),
     budgetChip: $("budgetChip"),
@@ -451,7 +452,7 @@
     var saved = readJSON(LS_UI, {}) || {};
     return {
       lang: "en",
-      theme: saved.theme === "dark" || saved.theme === "light" ? saved.theme : "auto",
+      theme: saved.theme === "light" ? "light" : "dark",
       readAloud: !!saved.readAloud
     };
   }
@@ -1110,6 +1111,7 @@
       var line = msg.reasoning.live
         ? t("thinkingStep")
         : t("thoughtFor") + " " + secs + "s";
+      line += " · " + callLabel(msg.reasoning.calls || 2);
       sum.innerHTML = '<svg class="reason__chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>' +
         "<span>" + escapeHtml(line) + "</span>";
       det.appendChild(sum);
@@ -1131,6 +1133,13 @@
       fixBidi(inner);
       det.appendChild(inner);
       main.appendChild(det);
+    }
+
+    if (!(msg.reasoning && (msg.reasoning.plan || msg.reasoning.draft)) && !msg.streaming && msg.content) {
+      var callLine = document.createElement("div");
+      callLine.className = "call-line";
+      callLine.textContent = callLabel(msg.calls || 1);
+      main.appendChild(callLine);
     }
 
     main.appendChild(bodyEl);
@@ -1406,6 +1415,7 @@
       if (assistantMsg.error === "nokey") openSettings();
     }).then(function (res) {
       if (res && typeof res.text === "string" && res.text) assistantMsg.content = res.text;
+      if (res && res.calls) assistantMsg.calls = res.calls;
       if (res && res.reasoning) assistantMsg.reasoning = res.reasoning;
       if (assistantMsg.reasoning) assistantMsg.reasoning.live = false;
       assistantMsg.streaming = false;
@@ -1676,6 +1686,7 @@
       el.searchKeyState.classList.toggle("is-on", !!sk);
     }
     if (el.sourcesToggle) el.sourcesToggle.setAttribute("aria-checked", state.settings.showSources !== false ? "true" : "false");
+    if (el.callsNote) el.callsNote.textContent = callsLine();
     renderKeySlots();
     el.tempInput.value = state.settings.temperature;
     el.maxTokensInput.value = state.settings.maxTokens;
@@ -1778,7 +1789,7 @@
     });
 
     $("themeBtn").addEventListener("click", function () {
-      var order = ["auto", "light", "dark"];
+      var order = ["dark", "light"];
       state.ui.theme = order[(order.indexOf(state.ui.theme) + 1) % order.length];
       el.html.setAttribute("data-theme", state.ui.theme);
       saveUI();
@@ -1994,11 +2005,20 @@
 
   function updateBudget() {
     if (!el.budgetChip) return;
-    var b = Agent.budget();
-    if (!b || b.limit >= 9999) { el.budgetChip.hidden = true; return; }
+    var n = (window.Agent && Agent.callsToday) ? Agent.callsToday() : 0;
     el.budgetChip.hidden = false;
-    el.budgetChip.textContent = t("budgetLeft") + b.left;
+    el.budgetChip.textContent = n + (n === 1 ? " call today" : " calls today");
     el.budgetChip.title = "";
+  }
+
+  function callsLine() {
+    var n = (window.Agent && Agent.callsToday) ? Agent.callsToday() : 0;
+    return "Calls used today from this browser: " + n + ".";
+  }
+
+  function callLabel(n) {
+    n = n || 1;
+    return n === 1 ? "1 call" : n + " calls";
   }
 
   function renderDeepBtn() {
