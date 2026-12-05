@@ -1,5 +1,8 @@
 # Verity
 
+> **Public-security upgrade (staging):** See [SECURITY.md](SECURITY.md) for the exact implemented protections and remaining deployment gates. The new Cloudflare Worker is a separate, undeployed implementation. Existing GitHub Pages does not provide verified Google login or cloud sync. Personal model keys are now session-only unless explicitly saved in the encrypted vault. The local Learning dashboard uses recorded interactive exam choices; it is not a clinical competency assessment. Do not upload identifiable patient data.
+
+
 One page. No server, no account, no sign-in. Open the file and it works.
 
 ---
