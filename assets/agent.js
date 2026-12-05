@@ -283,7 +283,7 @@
   // النداءات بقت محسوبة: السؤال العادي نداء واحد بس.
   // Deep think هو الحاجة الوحيدة اللي بتشتري خطوات زيادة، وسقفها نداءين (خطة + مسودة).
   function wantsDeep(req) {
-    return req.mode === "deep";
+    return req.mode === "deep" || (req.mode !== "fast" && ((req.skill && req.skill.id === "research") || /\b(compare|critically appraise|systematic review|calculate|derive|analy[sz]e)\b|قارن|حلل|احسب|استنتج|مراجعة منهجية/i.test(lastUserText(req.messages || []))));
   }
 
   // مراجعة ذاتية جوه نفس النداء بدل نداء مراجعة منفصل
@@ -373,7 +373,7 @@
     var hasModelKey = Object.keys(req.keys || {}).some(function (k) {
       return k !== "search" && String((req.keys || {})[k] || "").trim();
     });
-    if (!hasModelKey) return Promise.resolve({ results: [], queries: [], attempted: false });
+    if (!hasModelKey && !cloudAvailable()) return Promise.resolve({ results: [], queries: [], attempted: false });
     var queries = window.WebSearch.buildQueries(question);
     if (!queries.length) return Promise.resolve({ results: [], queries: [], attempted: false });
     var medical = window.WebSearch.isMedical(question) && window.WebSearch.runClinical;
@@ -434,10 +434,20 @@
   /* ============================================================
      نداء واحد
      ============================================================ */
+  function cloudAvailable(){return !!(window.Server&&window.Server.advanced&&window.Server.advanced());}
+  function hasPersonal(keys){return Object.keys(keys||{}).some(function(k){return k!=="search"&&String(keys[k]||"").trim();});}
+  function routeModel(o) {
+    if(hasPersonal(o.keys)||!cloudAvailable())return window.Router.run(o);
+    return window.Server.model(o).then(function(r){
+      if(!r.ok){var err=Error(r.code||"unavailable");err.code=r.code;err.aborted=r.code==="aborted";throw err;}
+      if(o.onDelta)o.onDelta(r.text);
+      return {provider:r.provider||"server",model:r.model||"",tier:o.tier||"balanced",attempts:[{provider:r.provider||"server",code:"ok",model:r.model||""}]};
+    });
+  }
   function runOnce(o) {
     var acc = "";
     var sources = [];
-    return window.Router.run({
+    return routeModel({
       text: o.text,
       messages: o.messages,
       images: o.images || [],
@@ -447,7 +457,7 @@
       keys: o.keys || {},
       signal: o.signal,
       search: !!o.search,
-      tier: o.tier,
+      tier: o.tier || "deep",
       avoidProvider: o.avoidProvider,
       onSources: function (list) { sources = sources.concat(list); },
       onDelta: function (d) {
@@ -580,7 +590,7 @@
     }
 
     var url = firstUrl(q);
-    var opened = url && window.Server.browse
+    var opened = url && window.Server.browseLive && window.Server.browseLive() && window.Server.browse
       ? window.Server.browse({ url: url, signal: req.signal }).then(function (r) {
           if (r && r.ok && r.text) {
             step({ kind: "browse", text: (r.title || r.url || url) + " · " + (r.url || url) });
@@ -787,6 +797,7 @@
       return k !== "search" && String((req.keys || {})[k] || "").trim();
     });
 
+    hasModelKey = hasModelKey || cloudAvailable();
     if (examRequested(req, searchText)) return examPipeline(req, hasModelKey);
 
     if (req.clinical && (!req.skill || req.skill.id !== "myfiles")  ) {
@@ -824,7 +835,7 @@
       } else if (sr.attempted) {
         system += "\n\n" + searchRules(singleLang, false);
       }
-      return window.Router.run({
+      return routeModel({
         text: classifyText,
         messages: msgs,
         images: images,
