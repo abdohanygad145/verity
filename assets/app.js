@@ -112,6 +112,7 @@
       thinkingStep: "بيفكر…",
       reasonPlan: "الخطة",
       reasonDraft: "المسودة",
+      deviceSettings: "تحسين أداء الجهاز",
       deepMode: "تفكير عميق",
       deepHint: "تفكير أعمق: تخطيط، مسودة، مراجعة — بياخد وقت أطول",
       budgetLeft: "متاح النهاردة: ",
@@ -214,6 +215,7 @@
       thinkingStep: "Thinking…",
       reasonPlan: "Plan",
       reasonDraft: "Draft",
+      deviceSettings: "Device optimization",
       deepMode: "Deep think",
       deepHint: "Deeper thinking: plan, draft, review — takes longer",
       budgetLeft: "Left today: ",
@@ -816,7 +818,7 @@
      الحالة (شريط علوي محايد، مفيش أسماء موديلات)
      ============================================================ */
   function updateStatus(kind) {
-    if(kind==="empty"&&document.documentElement.hasAttribute("data-account-scope")){el.statusText.textContent=window.VerityHybrid?.ready?.()?(state.ui.lang==="ar"?"المحرك المحلي جاهز":"Local engine ready"):(state.ui.lang==="ar"?"الخدمة غير متاحة مؤقتًا":"Service temporarily unavailable");el.statusDot.dataset.state=window.VerityHybrid?.ready?.()?"ready":"empty";return;}
+    if(kind==="empty"&&document.documentElement.hasAttribute("data-account-scope")){el.statusText.textContent=window.VerityHybrid?.ready?.()?(state.ui.lang==="ar"?"جاهز":"Ready"):(state.ui.lang==="ar"?"الخدمة غير متاحة مؤقتًا":"Service temporarily unavailable");el.statusDot.dataset.state=window.VerityHybrid?.ready?.()?"ready":"empty";return;}
     var map = { ready: "statusReady", thinking: "statusThinking", empty: "statusEmpty" };
     el.statusText.textContent = t(map[kind] || "statusReady");
     el.statusDot.dataset.state = kind;
@@ -1191,7 +1193,7 @@
       var line = msg.reasoning.live
         ? t("thinkingStep")
         : (hasPlan ? (state.ui.lang === "ar" ? "خطوات المعالجة · " : "Processing steps · ") + secs + "s" : (firstKind === "browse" ? "Opened the page" : t("searchedWeb")));
-      if (typeof msg.reasoning.calls === "number") line += " · " + callLabel(msg.reasoning.calls);
+      if (!document.documentElement.hasAttribute("data-account-scope") && typeof msg.reasoning.calls === "number") line += " · " + callLabel(msg.reasoning.calls);
       sum.innerHTML = '<svg class="reason__chev" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>' +
         "<span>" + escapeHtml(line) + "</span>";
       det.appendChild(sum);
@@ -1446,7 +1448,7 @@
     var guest = applyGuestState();
     if (el.input) el.input.placeholder = !document.documentElement.hasAttribute("data-account-scope") && noKey && !(window.Server && Server.configured()) ? (state.ui.lang === "ar" ? "أضف مفتاح API للبدء" : "Add an API key to start") : t("placeholder");
     if (el.form) el.form.classList.toggle("is-nokey", !document.documentElement.hasAttribute("data-account-scope") && noKey && !(window.Server && Server.configured && Server.configured()));
-    if(el.hint&&document.documentElement.hasAttribute("data-account-scope"))el.hint.textContent=state.ui.lang==="ar"?"Auto يختار المحرك المناسب؛ Deep think يستخدم السحابة.":"Auto selects the appropriate engine; Deep think uses cloud models.";
+    if(el.hint&&document.documentElement.hasAttribute("data-account-scope"))el.hint.textContent=state.ui.lang==="ar"?"Auto يختار طريقة الإجابة؛ Deep think للتحليل المتعمق.":"Auto selects the answer strategy; Deep think for advanced analysis.";
     else if (el.hint && guest) el.hint.textContent = window.Server && Server.configured() ? "Guest mode: limited answers, no files. Sign in when available or add a personal key." : "Sign in when available or add a personal model key in Settings.";
     else if (el.hint && cloudModelAvailable()) el.hint.textContent = "Signed-in model access · server quotas apply · avoid identifiable patient data.";
     else if (el.hint) el.hint.textContent = t("hint");
