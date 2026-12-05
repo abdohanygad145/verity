@@ -1308,6 +1308,27 @@
         }
       });
       actions.appendChild(copyBtn);
+      var report=document.createElement("button");
+      report.type="button";report.className="icon-btn";report.textContent="Report";
+      report.setAttribute("aria-label","Report a problem with this answer");
+      report.addEventListener("click",function(){
+        if(actions.querySelector(".feedback-panel"))return;
+        var panel=document.createElement("div");panel.className="feedback-panel";
+        var select=document.createElement("select");select.setAttribute("aria-label","Feedback category");
+        [["incorrect","Incorrect answer"],["unsupported_source","Unsupported source"],["unclear","Unclear explanation"],["other","Other"]].forEach(function(pair){var option=document.createElement("option");option.value=pair[0];option.textContent=pair[1];select.appendChild(option);});
+        var submit=document.createElement("button");submit.type="button";submit.className="btn btn--ghost";submit.textContent="Submit";
+        var cancel=document.createElement("button");cancel.type="button";cancel.className="btn btn--ghost";cancel.textContent="Cancel";
+        cancel.addEventListener("click",function(){panel.remove();});
+        submit.addEventListener("click",async function(){
+          var caps=window.Server&&Server.capabilities&&Server.capabilities();
+          if(!caps||!caps.authenticated){toast("Cloud feedback needs sign-in; no report was sent.");return;}
+          if(!confirm("Send the selected feedback category only? Your answer and files will not be sent."))return;
+          submit.disabled=true;var result=await Server.cloud("/api/feedback","POST",{category:select.value});submit.disabled=false;
+          if(result.ok){panel.remove();toast("Feedback category sent.");}else toast("Feedback failed; nothing confirmed.");
+        });
+        panel.appendChild(select);panel.appendChild(submit);panel.appendChild(cancel);actions.appendChild(panel);select.focus();
+      });
+      actions.appendChild(report);
 
       var speakBtn = document.createElement("button");
       speakBtn.type = "button";
