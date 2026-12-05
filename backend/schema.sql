@@ -38,3 +38,11 @@ CREATE INDEX IF NOT EXISTS study_operation_expiry ON study_operations(expires);
 CREATE TABLE IF NOT EXISTS runtime_settings (key TEXT PRIMARY KEY,value TEXT NOT NULL,updated INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS blocked_users (user_id TEXT PRIMARY KEY,created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS personal_memory (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,revision INTEGER NOT NULL,key_version INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,updated INTEGER NOT NULL);
+
+-- Telegram links are one-time, and reminder content is encrypted before persistence.
+CREATE TABLE IF NOT EXISTS telegram_codes (token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS telegram_code_expiry ON telegram_codes(expires);
+CREATE TABLE IF NOT EXISTS telegram_links (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,chat_hash TEXT UNIQUE NOT NULL,key_version INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS study_reminders (id TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,due INTEGER NOT NULL,key_version INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','claimed','sent','failed')),created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS reminder_due ON study_reminders(status,due);
+CREATE INDEX IF NOT EXISTS reminder_user ON study_reminders(user_id,created);
