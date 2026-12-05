@@ -1,4 +1,4 @@
-import {orderedModels,publicInventory} from "./model-pool.mjs";
+import {orderedModels,publicInventory,budgetScope} from "./model-pool.mjs";
 import {imageModels,validPrompt,generate} from "./images.mjs";
 import {validateTicket,notifyOwner} from "./support.mjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -175,16 +175,17 @@ function modelPayload(b,guest){
 }
 // Explicit free-plan opt-in per provider. No paid fallback, no automatic key creation.
 function providers(env,tier,vision,avoid){
- return orderedModels(env,tier,vision,avoid).map(p=>({...p,day:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_DAILY_CALLS"],p.id==="groq"?100:p.id==="gemini"?60:p.id==="cloudflare"?40:30,1,p.id==="openrouter"?50:10000),rpm:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_RPM"],5,1,60)}));
+ return orderedModels(env,tier,vision,avoid).map(p=>({...p,day:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_DAILY_CALLS"],p.id==="groq"?1000:p.id==="gemini"?60:p.id==="cloudflare"?40:30,1,p.id==="openrouter"?50:p.id==="groq"?1000:10000),rpm:bounded(env[(p.id==="cloudflare"?"CF_AI":p.id.toUpperCase())+"_RPM"],5,1,p.id==="groq"?30:60)}));
 }
 async function callProvider(p,payload){
  let endpoint,body,headers={"Content-Type":"application/json"};
  if(p.id==="gemini"){endpoint="https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(p.model)+":generateContent";headers["x-goog-api-key"]=p.key;body=payload;}
  else{
-  endpoint=p.id==="groq"?"https://api.groq.com/openai/v1/chat/completions":p.id==="cloudflare"?"https://api.cloudflare.com/client/v4/accounts/"+p.account+"/ai/v1/chat/completions":p.id==="cerebras"?"https://api.cerebras.ai/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
+  endpoint=p.id==="groq"?"https://api.groq.com/openai/v1/chat/completions":p.id==="cloudflare"?"https://api.cloudflare.com/client/v4/accounts/"+p.account+"/ai/v1/chat/completions":p.id==="cerebras"?"https://api.cerebras.ai/v1/chat/completions":p.id==="nvidia"?"https://integrate.api.nvidia.com/v1/chat/completions":"https://openrouter.ai/api/v1/chat/completions";
   headers.Authorization="Bearer "+p.key;
   body={model:p.model,messages:[{role:"system",content:payload.systemInstruction.parts[0].text},...payload.contents.map(m=>({role:m.role==="model"?"assistant":"user",content:m.parts.map(x=>x.text||"").join("\n")}))],temperature:payload.generationConfig.temperature,max_completion_tokens:Math.min(8192,payload.generationConfig.maxOutputTokens)};
   if(p.id==="cloudflare"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;body.options={rejectIfBusy:true};}
+  if(p.id==="nvidia"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;}
   if(p.id==="openrouter"){body.max_tokens=body.max_completion_tokens;delete body.max_completion_tokens;body.provider={allow_fallbacks:false,max_price:{prompt:0,completion:0,request:0,image:0}};}
  }
  const res=await fetch(endpoint,{method:"POST",headers,body:JSON.stringify(body),signal:AbortSignal.timeout(35000),redirect:"error"});
@@ -231,9 +232,9 @@ async function model(req,env,u){
   let upstreamAttempts=0;
   for(const provider of list){
    if(upstreamAttempts>=3)break;
-   try{await reserve(env,"provider-minute",provider.id,provider.rpm,60);await reserve(env,"provider-day",provider.id,provider.day);}
+   try{await reserve(env,"provider-minute",budgetScope(provider),provider.rpm,60);await reserve(env,"provider-day",budgetScope(provider),provider.day);}
    catch(e){if(e.status===429){retryAt=Math.min(retryAt,e.details?.retryAt||t+60);continue;}throw e;}
-   try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,1000));}
+   try{await reserve(env,"model-global","all",bounded(env.GLOBAL_DAILY_CALLS,150,1,5000));}
    catch(e){if(e.status===429){globalFull=true;retryAt=e.details?.retryAt||((Math.floor(t/86400)+1)*86400);break;}throw e;}
    attempted=true;upstreamAttempts++;
    let result;try{result=await callProvider(provider,payload);}catch(_){retryAt=Math.min(retryAt,t+60);continue;}
@@ -383,7 +384,7 @@ async function imageRoute(req,env,u){
 async function adminRoute(req,env,u,p){
  if(!isOwner(u,env))fail(404,"not_found");
  if(p==="/api/admin/readiness"&&req.method==="GET"){
- const keys=["GEMINI_API_KEY","GROQ_API_KEY","CEREBRAS_API_KEY","OPENROUTER_API_KEY","CF_AI_API_TOKEN","CF_AI_ACCOUNT_ID","GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","FIREBASE_PROJECT_ID","FIREBASE_WEB_API_KEY","DATA_KEY_V1","QUOTA_SECRET","ADMIN_USER_ID","SUPPORT_EMAIL","SUPPORT_FROM"];
+ const keys=["GEMINI_API_KEY","GROQ_API_KEY","CEREBRAS_API_KEY","NVIDIA_API_KEY","OPENROUTER_API_KEY","CF_AI_API_TOKEN","CF_AI_ACCOUNT_ID","GOOGLE_CLIENT_ID","GOOGLE_CLIENT_SECRET","FIREBASE_PROJECT_ID","FIREBASE_WEB_API_KEY","DATA_KEY_V1","QUOTA_SECRET","ADMIN_USER_ID","SUPPORT_EMAIL","SUPPORT_FROM"];
  return json({configured:Object.fromEntries(keys.map(k=>[k,typeof env[k]==="string"&&!!env[k].trim()&&!env[k].includes("REPLACE_WITH")])),freePlanAttested:env.FREE_PLAN_CONFIRMED==="true",emailAuthConfigured:firebaseReady(env),imageCandidates:imageModels(env),mailBindingConfigured:!!env.SUPPORT_MAIL?.send,providerInventory:publicInventory(env),origin:env.APP_ORIGIN});
  }
  if(p==="/api/admin/support"&&req.method==="GET"){
