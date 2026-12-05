@@ -5,7 +5,7 @@ let mod=null,pending=false;
 const caps=()=>window.Server?.capabilities?.(),enabled=()=>!!(caps()?.authenticated&&caps()?.localAI&&navigator.gpu);
 function ready(){return !!(enabled()&&mod?.ready());}
 window.VerityHybrid={ready,answer:req=>mod.answer(req),release:()=>mod?.release()};
-function paint(){const b=$("hybridSetup");if(b){b.hidden=!caps()?.localAI;b.disabled=pending;b.textContent=ready()?tr("تحسين أداء الجهاز · جاهز","Device optimization · Ready"):tr("تحسين أداء الجهاز","Device optimization");}}
+function paint(){const settings=$("evidenceSettings"),M=window.VerityEvidenceMemory;if(settings){settings.hidden=!caps()?.localAI;if($("evidenceRemember"))$("evidenceRemember").checked=!!M?.enabled();}const b=$("hybridSetup");if(b){b.hidden=!caps()?.localAI;b.disabled=pending;b.textContent=ready()?tr("تحسين أداء الجهاز · جاهز","Device optimization · Ready"):tr("تحسين أداء الجهاز","Device optimization");}}
 function show(){
  if(!enabled()){alert(tr("الموديل المحلي غير متاح على هذا الجهاز أو السيرفر.","Local AI is unavailable on this device or server."));return;}
  if($("hybridDialog"))return;
@@ -28,5 +28,7 @@ function show(){
  close.onclick=()=>d.close();d.addEventListener("cancel",e=>{if(pending)e.preventDefault();});d.addEventListener("close",()=>d.remove());document.body.append(d);d.showModal();
 }
 $("hybridSetup")?.addEventListener("click",show);
+$("evidenceRemember")?.addEventListener("change",async e=>{const M=window.VerityEvidenceMemory;if(!M)return;const yes=e.target.checked;if(yes&&!confirm(tr("حفظ مقتطفات المصادر العامة وروابطها لمدة تصل إلى 7 أيام على الجهاز؟ قد تدل الروابط على موضوعات مذاكرتك.","Save public excerpts and links on this device for up to 7 days? Links may reveal study topics."))){e.target.checked=false;return;}M.setEnabled(yes);const saved=await window.VerityStorage?.flush?.();$("evidenceStatus").textContent=window.VerityStorage?.temporary?.()?tr("جلسة مؤقتة؛ لا حفظ دائم.","Temporary session; no persistent saving."):saved===false?tr("تعذر الحفظ المشفر.","Encrypted save failed."):tr("تم تحديث الإعداد.","Setting updated.");});
+$("evidenceClear")?.addEventListener("click",async()=>{window.VerityEvidenceMemory?.clear();const ok=await window.VerityStorage?.flush?.();$("evidenceStatus").textContent=ok===false?tr("تعذر حفظ الحذف في الخزنة.","Could not persist deletion."):tr("تم مسح مقتطفات الأدلة من الذاكرة المتاحة.","Saved evidence cleared from the available workspace.");});
 window.addEventListener("verity-capabilities",paint);window.addEventListener("verity-local-state",paint);new MutationObserver(paint).observe(document.documentElement,{attributes:true,attributeFilter:["dir"]});paint();
 })();
