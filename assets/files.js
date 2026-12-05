@@ -102,7 +102,7 @@
   }
 
   /* ---------- تخزين النص الكامل في IndexedDB (localStorage بيفضل معاينة) ---------- */
-  var DB_NAME = "verity-files";
+  var DB_NAME = (global.verityStorageKey||function(x){return x;})("verity-files");
   var DB_STORE = "texts";
   function openDb() {
     return new Promise(function (resolve, reject) {
