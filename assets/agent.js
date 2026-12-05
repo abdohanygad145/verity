@@ -906,13 +906,33 @@
     if((!req.skill||req.skill.id!=="myfiles")&&(isClinical(last)||(req.skill&&req.skill.id==="clinical")))return "clinical";
     return wantsDeep(req)?"deep":"chat";
   };
-  A.sendToAgent=function(req){
+  function sendCloud(req){
+    if(window.document?.documentElement?.hasAttribute("data-account-scope")&&!cloudAvailable()){
+      var unavailable=Error("model_unavailable");unavailable.code="model_unavailable";
+      unavailable.detail=req.lang==="en"?"Cloud AI is temporarily unavailable.":"الموديلات السحابية غير متاحة مؤقتًا.";
+      return Promise.reject(unavailable);
+    }
     if(!cloudAvailable()||!window.Server.beginStudy)return sendInternal(req);
     req=req||{};
     var category=A.category(req);
     return window.Server.beginStudy(category,Math.min(4,(req.attachments||[]).length),req.signal).then(function(r){
       if(!r.ok){var err=Error(r.code||"unavailable");err.code=r.code;err.aborted=r.code==="aborted";if(r.retryAt)err.detail=(req.lang==="ar"?"أعد المحاولة بعد ":"Try again after ")+new Date(r.retryAt*1000).toLocaleString();throw err;}
       return Promise.resolve().then(function(){return sendInternal(req);}).finally(function(){return window.Server.endStudy();});
+    });
+  }
+  A.sendToAgent=function(req){
+    req=req||{};
+    var hosted=!!window.document?.documentElement?.hasAttribute("data-account-scope");
+    var H=window.VerityHybrid,P=window.VerityHybridPolicy,E=window.VerityLocalEvidence;
+    if(!hosted||!P||!H)return sendCloud(req);
+    var category=A.category(req),q=lastUserText(req.messages||[]);
+    // High-risk or advanced requests are never silently downgraded.
+    if(category==="chat"&&E&&E.cloudOnly(q)){req=Object.assign({},req,{mode:"deep"});category=A.category(req);}
+    if(!P.shouldTryLocal(req,category,H.ready()))return sendCloud(req);
+    return Promise.resolve().then(function(){return H.answer(req);}).catch(function(err){
+      if(req.signal?.aborted||!P.mayFallBack(err))throw err;
+      if(req.onReset)req.onReset();
+      return sendCloud(req);
     });
   };
 
